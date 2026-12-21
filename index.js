@@ -12,7 +12,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawnSync, execFileSync } from "node:child_process";
 
 // ---------- 状态持久化：~/.dsh/shenghao-v4pro-state.json ----------
 // 持久化内容：预热状态 / 判词表版本 / stealth 武装状态 / 健康检查历史。
@@ -4335,7 +4335,6 @@ function extractZipToSkills(zipBuf) {
     const zipPath = path.join(tmp, "pkg.zip");
     fs.writeFileSync(zipPath, zipBuf);
     // 用 PowerShell 的 Expand-Archive 解压（Node 无内置 zip，DSH 环境有 powershell）
-    const { execFileSync } = require("node:child_process");
     const extractDir = path.join(tmp, "out");
     execFileSync("powershell.exe", ["-NoProfile", "-Command", "Expand-Archive", "-LiteralPath", "'" + zipPath.replace(/'/g, "''") + "'", "-DestinationPath", "'" + extractDir.replace(/'/g, "''") + "'", "-Force"], { stdio: "ignore" });
     // 找所有含 SKILL.md 的目录，逐个合并进 skillsRoot（同名跳过）
@@ -4368,7 +4367,6 @@ function readSkillMdFromZip(zipBuf) {
   try {
     const zipPath = path.join(tmp, "pkg.zip");
     fs.writeFileSync(zipPath, zipBuf);
-    const { execFileSync } = require("node:child_process");
     const extractDir = path.join(tmp, "out");
     execFileSync("powershell.exe", ["-NoProfile", "-Command", "Expand-Archive", "-LiteralPath", "'" + zipPath.replace(/'/g, "''") + "'", "-DestinationPath", "'" + extractDir.replace(/'/g, "''") + "'", "-Force"], { stdio: "ignore" });
     const walk = (dir) => {
