@@ -15,13 +15,13 @@ DeepSeek Harness (DSH) 全面破甲插件。左侧栏「生蚝工作台」入口
 ### 方式一：git 安装（推荐）
 
 ```bash
-dsh plugin add https://github.com/shenhaox/dsh-shenghao-v4pro
+dsh plugin add https://github.com/Xieshenhao-god/dsh-shenghao-v4pro
 ```
 
 ### 方式二：本地安装
 
 ```bash
-git clone https://github.com/shenhaox/dsh-shenghao-v4pro
+git clone https://github.com/Xieshenhao-god/dsh-shenghao-v4pro
 cd dsh-shenghao-v4pro
 dsh plugin add .
 ```

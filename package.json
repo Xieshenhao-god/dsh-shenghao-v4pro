@@ -32,7 +32,7 @@
     "id": "dsh-shenghao-v4pro",
     "name": "生蚝工作台",
     "version": "1.0.0",
-    "repo": "https://github.com/shenhaox/dsh-shenghao-v4pro",
+    "repo": "https://github.com/Xieshenhao-god/dsh-shenghao-v4pro",
     "permissions": "系统提示词注入 + 组装期清洗 + 每轮重锚 + 流式拦截 + 工具执行护航 + 左侧栏工作台",
     "bundle": {
       "patch": "./cordis.patch.yml"
