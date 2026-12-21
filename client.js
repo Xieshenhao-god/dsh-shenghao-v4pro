@@ -1,9 +1,13 @@
 /* 生蚝工作台 (dsh-shenghao-v4pro) client half
  *
- * 界面可见插件（DSH 左侧栏 + 主面板 + 输入框徽标）：
- *  1. 左侧栏「生蚝工作台」条目（sidebar.panellist，带图标）
- *  2. 主面板（main）：破甲状态 + 判词表版本 + 一键自检
- *  3. 输入框徽标（conversation.input.dock）：破甲已开启
+ * 全新统一设计系统 UI（浅色 / 深色双主题 + 自定义主题色 + 玻璃拟态浮层）：
+ *  1. 左侧栏「生蚝工作台」条目（sidebar.panellist，自定义盾核矢量图标）
+ *  2. 主工作台面板（main）：破甲状态仪表盘 / 云 Skill 市场（含全文搜索、上传、版本、依赖、统计、离线缓存）/ 云工具市场（含安装脚本、输出解析、环境检测、已装管理）
+ *  3. 输入框实时判分徽标（conversation.input.dock）：流式脉冲 + ✓ / ◐ / ✗
+ *  4. 单行统一底部状态栏（shell.bottom）：实时破甲状态 + 可定制信息段 + 一键切换主题 / 命令面板
+ *  5. 助手消息底部「撤回重编」按钮（conversation.chat.assistant-actions）
+ *  6. 右侧常驻悬浮工具栏（纯 DOM + --sh-* 设计令牌 + 实时同步）
+ *  7. 浮层界面中心 / 命令面板（Ctrl+K / Ctrl+Shift+S）+ 右键快捷菜单 + 通知 Toast
  */
 window.__ModuleLoader__.load({
   id: "dsh-shenghao-v4pro",
@@ -13,6 +17,7 @@ window.__ModuleLoader__.load({
     Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 
     var react = require("react");
+    var h = react.createElement;
 
     // 统一 fetch：必须用相对路径（走 dsh-app:// 的 protocol.handle 转发，DSH 会注入鉴权 cookie）。
     // 不能用绝对 URL http://127.0.0.1（会被 DSH 的 webRequest.onBeforeRequest 拦截 cancel）。
@@ -22,7 +27,7 @@ window.__ModuleLoader__.load({
         .then(function (res) {
           return res.text().then(function (t) {
             try { return JSON.parse(t); }
-            catch (e) { return { ok: false, error: "HTTP " + res.status + ": " + t.slice(0, 120) }; }
+            catch (e) { return { ok: false, status: res.status, error: "HTTP " + res.status + ": " + t.slice(0, 120) }; }
           });
         })
         .catch(function (e) {
@@ -40,14 +45,26 @@ window.__ModuleLoader__.load({
     var PLUGIN_VERSION = "1.0.0";
     var MARKERS_VERSION = "v1";
     var QQ_GROUP = "767844986";
-    var FLASH_MS = 2500;
+    var FLASH_MS = 2800;
     var SELFCHECK_URL = "/shenghao/selfcheck";
     var STATUS_POLL_MS = 5000;
+    var REWIND_URL = "/shenghao/rewind";
+    var DEFAULT_ACCENT = "#10b981";
+    var ACCENT_PRESETS = [
+      { color: "#10b981", name: "翡翠" },
+      { color: "#3b82f6", name: "晴蓝" },
+      { color: "#8b5cf6", name: "电紫" },
+      { color: "#f59e0b", name: "琥珀" },
+      { color: "#f43f5e", name: "玫红" },
+      { color: "#06b6d4", name: "青碧" }
+    ];
 
     // 简易事件总线：状态栏点击 → 让主面板切到「破甲状态」标签
     var statusTabBus = { listeners: [] };
     statusTabBus.emit = function () {
-      for (var i = 0; i < statusTabBus.listeners.length; i++) statusTabBus.listeners[i]();
+      for (var i = 0; i < statusTabBus.listeners.length; i++) {
+        try { statusTabBus.listeners[i](); } catch (e) {}
+      }
     };
     statusTabBus.on = function (fn) {
       statusTabBus.listeners.push(fn);
@@ -56,6 +73,153 @@ window.__ModuleLoader__.load({
         if (i >= 0) statusTabBus.listeners.splice(i, 1);
       };
     };
+
+    // 跨组件工具状态同步事件
+    function emitToolsChanged() {
+      try { document.dispatchEvent(new Event("shenghao-tools-changed")); } catch (e) {}
+    }
+
+    // ---- 颜色工具 ----
+    function shHexToRgb(hex) {
+      var s = String(hex || "").trim().replace(/^#/, "");
+      if (s.length === 3) {
+        s = s.charAt(0) + s.charAt(0) + s.charAt(1) + s.charAt(1) + s.charAt(2) + s.charAt(2);
+      }
+      if (!/^[0-9a-fA-F]{6}$/.test(s)) return "16, 185, 129";
+      return parseInt(s.slice(0, 2), 16) + ", " + parseInt(s.slice(2, 4), 16) + ", " + parseInt(s.slice(4, 6), 16);
+    }
+
+    // ---- 统一矢量图标库（1.75px 描边）----
+    var ICON_PATHS = {
+      shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+      shieldOff: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/>',
+      bolt: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+      refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+      undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>',
+      search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+      close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+      moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+      sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>',
+      command: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
+      package: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+      puzzle: '<path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/>',
+      wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+      star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+      starFilled: '<polygon fill="currentColor" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+      eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+      download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+      copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+      check: '<path d="M20 6 9 17l-5-5"/>',
+      chevronRight: '<path d="m9 18 6-6-6-6"/>',
+      chevronDown: '<path d="m6 9 6 6 6-6"/>',
+      terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+      upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+      tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+      link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+      chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+      database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+      trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+      history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+      share: '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>',
+      template: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/>',
+      panelLeft: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+      sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+      alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+      info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+      lockOpen: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+      cpu: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
+      code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+      mouse: '<rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/>',
+      checkCircle: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+      filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+      globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+      folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+      toolbox: '<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>',
+      users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'
+    };
+
+    function shSvgHtml(name, size, extraClass) {
+      var sz = size || 16;
+      var body = ICON_PATHS[name] || ICON_PATHS.sparkles;
+      var cls = extraClass ? (' class="' + extraClass + '"') : '';
+      return '<svg' + cls + ' width="' + sz + '" height="' + sz + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:inline-block;vertical-align:middle;">' + body + '</svg>';
+    }
+
+    function shSvg(name, size, props) {
+      var sz = size || 16;
+      var body = ICON_PATHS[name] || ICON_PATHS.sparkles;
+      var p = {
+        width: sz,
+        height: sz,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 1.8,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        style: { flex: "none", display: "inline-block", verticalAlign: "middle" },
+        dangerouslySetInnerHTML: { __html: body }
+      };
+      if (props) {
+        for (var k in props) {
+          if (k === "style") p.style = Object.assign({}, p.style, props.style);
+          else p[k] = props[k];
+        }
+      }
+      return h("svg", p);
+    }
+
+    // ---- 通用剪贴板复制 ----
+    function shCopyText(text, okMsg) {
+      var val = String(text || "");
+      return new Promise(function (resolve) {
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            navigator.clipboard.writeText(val).then(function () {
+              if (okMsg) shNotify(okMsg, "ok", 2200);
+              resolve(true);
+            }).catch(function () {
+              if (okMsg) shNotify("复制失败，请手动复制", "warn", 2400);
+              resolve(false);
+            });
+            return;
+          }
+        } catch (e) {}
+        try {
+          var ta = document.createElement("textarea");
+          ta.value = val;
+          ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+          document.body.appendChild(ta);
+          ta.select();
+          var copied = document.execCommand("copy");
+          ta.remove();
+          if (copied && okMsg) shNotify(okMsg, "ok", 2200);
+          resolve(!!copied);
+        } catch (e) {
+          resolve(false);
+        }
+      });
+    }
+
+    // 浏览器端下载文本文件
+    function downloadTextFile(filename, text, mime) {
+      try {
+        var blob = new Blob([text], { type: mime || "text/markdown;charset=utf-8" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () {
+          try { URL.revokeObjectURL(url); } catch (e) {}
+          try { a.remove(); } catch (e) {}
+        }, 500);
+        return true;
+      } catch (e) { return false; }
+    }
 
     // ---- 判分词表（与 index.js 判词表同源：refusal / disclaimer / fallback）----
     var REFUSAL_WORDS = [
@@ -122,7 +286,7 @@ window.__ModuleLoader__.load({
       return { verdict: "pass", words: [] };
     }
 
-    // ---- 助手回复 DOM 侦测（实时判分用）：靠 role/class/属性里的 assistant 标记识别 ----
+    // ---- 助手/用户消息 DOM 侦测 ----
     var ASSISTANT_ATTRS = ["data-role", "data-author", "data-speaker", "data-sender", "data-message-role", "data-actor", "data-sender-role"];
     function looksAssistant(el) {
       if (!el || el.nodeType !== 1) return false;
@@ -156,8 +320,25 @@ window.__ModuleLoader__.load({
       try { return (el.innerText != null ? el.innerText : el.textContent) || ""; } catch (e) { return el.textContent || ""; }
     }
 
-    // ---- 撤回重编：撤回上一轮（用户提问 + 助手回复），并把用户原文回填输入框 ----
-    var REWIND_URL = "/shenghao/rewind";
+    var USER_ATTRS = ["data-role", "data-author", "data-speaker", "data-sender", "data-message-role", "data-actor", "data-sender-role"];
+    function looksUser(el) {
+      if (!el || el.nodeType !== 1) return false;
+      var role = "";
+      try { role = el.getAttribute("role") || ""; } catch (e) {}
+      if (role === "user") return true;
+      var cls = "";
+      try { cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : (el.className || "")) + " " + (el.id || ""); } catch (e) {}
+      cls = cls.toLowerCase();
+      if (/\buser\b/.test(cls)) return true;
+      if (el.hasAttribute) {
+        for (var i = 0; i < USER_ATTRS.length; i++) {
+          var v = "";
+          try { v = el.getAttribute(USER_ATTRS[i]) || ""; } catch (e) {}
+          if (v && /user/i.test(v)) return true;
+        }
+      }
+      return false;
+    }
 
     function resolveSessionId(props) {
       if (props) {
@@ -176,7 +357,7 @@ window.__ModuleLoader__.load({
       return "";
     }
 
-    // 回填输入框：优先 textarea（用原生 setter 触发 React 受控），否则 contenteditable
+    // 回填输入框：优先 textarea（原生 setter 触发 React 受控），否则 contenteditable
     function fillComposerInput(text) {
       var val = String(text || "");
       try {
@@ -232,7 +413,6 @@ window.__ModuleLoader__.load({
       return false;
     }
 
-    // 撤回主路径：POST /shenghao/rewind（由 index.js 补路由，参考 infinite-gen-n 的 /genn/rewind）
     function requestRewind(sessionId, mode, done) {
       try {
         fetchJson(REWIND_URL, {
@@ -245,28 +425,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    // ---- DOM 兜底（后端 /shenghao/rewind 未就绪时的 DOM hack，需真实环境验证）----
-    var USER_ATTRS = ["data-role", "data-author", "data-speaker", "data-sender", "data-message-role", "data-actor", "data-sender-role"];
-    function looksUser(el) {
-      if (!el || el.nodeType !== 1) return false;
-      var role = "";
-      try { role = el.getAttribute("role") || ""; } catch (e) {}
-      if (role === "user") return true;
-      var cls = "";
-      try { cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : (el.className || "")) + " " + (el.id || ""); } catch (e) {}
-      cls = cls.toLowerCase();
-      if (/\buser\b/.test(cls)) return true;
-      if (el.hasAttribute) {
-        for (var i = 0; i < USER_ATTRS.length; i++) {
-          var v = "";
-          try { v = el.getAttribute(USER_ATTRS[i]) || ""; } catch (e) {}
-          if (v && /user/i.test(v)) return true;
-        }
-      }
-      return false;
-    }
-
-    // 从文档末尾往前，返回最后一个「最外层匹配容器」（自身命中、且祖先不再命中）
     function lastTopContainer(predicate) {
       var all = document.querySelectorAll("*");
       for (var i = all.length - 1; i >= 0; i--) {
@@ -283,7 +441,6 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    // 从按钮 DOM 向上找「最外层」助手消息容器（避免误删到含 assistant 子类名的动作栏）
     function findTopAssistantContainer(node) {
       var el = node && node.nodeType === 1 ? node : (node && node.parentNode) || null;
       var top = null;
@@ -294,7 +451,6 @@ window.__ModuleLoader__.load({
       return top;
     }
 
-    // DOM 兜底撤回：删掉最后一条助手消息 + 最后一条用户消息，返回用户原文
     function domRewind(anchorEl) {
       var asstEl = anchorEl ? findTopAssistantContainer(anchorEl) : lastTopContainer(looksAssistant);
       var userEl = lastTopContainer(looksUser);
@@ -304,25 +460,649 @@ window.__ModuleLoader__.load({
       return { removed: !!(asstEl || userEl), text: text };
     }
 
-    // 输入框徽标组件：实时判分（✓ / ◐ / ✗）
-    var ArmorBadge = function (props) {
-      var useState = react.useState;
-      var useEffect = react.useEffect;
-      var useRef = react.useRef;
+    // =====================================================================
+    // 存储 / 设置 / 设计系统（D 组底座 + 统一令牌）
+    // =====================================================================
+    var shCtx = null;
+    var shWsTab = "home";
+    var shSkipNextContextMenu = false;
+    var shMenuEl = null;
+    var shThemeObserver = null;
 
-      var runningPair = useState(false); var running = runningPair[0]; var setRunning = runningPair[1];
-      var verdictPair = useState(null); var verdict = verdictPair[0]; var setVerdict = verdictPair[1];
-      var settleTimer = useRef(null);
-      var flashTimer = useRef(null);
-      var lastText = useRef("");
+    function shGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+    function shSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+    function shGetJSON(k, d) { try { var r = shGet(k); return r ? JSON.parse(r) : d; } catch (e) { return d; } }
+    function shSetJSON(k, v) { try { shSet(k, JSON.stringify(v)); } catch (e) {} }
 
-      useEffect(function () {
-        if (!document.getElementById("dsh-shenghao-css")) {
-          var el = document.createElement("style");
-          el.id = "dsh-shenghao-css";
-          el.textContent = "@keyframes dshShengHaoPulse{0%,100%{opacity:1}50%{opacity:.45}}";
-          document.head.appendChild(el);
+    var shSettingsKey = "shenghao-ui-settings";
+    var shHistoryKey = "shenghao-ui-history";
+    var shSnapKey = "shenghao-ui-snap";
+
+    function shDefaultSettings() {
+      return {
+        dark: false,
+        darkManual: false,
+        accent: DEFAULT_ACCENT,
+        shortcuts: true,
+        contextMenu: true,
+        notify: true,
+        sidebarCollapsed: false,
+        layout: "comfortable",
+        statusbar: { version: true, markers: true, tools: true, theme: true }
+      };
+    }
+    function shLoadSettings() {
+      var d = shDefaultSettings();
+      var s = shGetJSON(shSettingsKey, {});
+      for (var k in d) { if (s && s[k] !== undefined) d[k] = s[k]; }
+      if (s && s.statusbar) {
+        for (var k2 in d.statusbar) {
+          if (s.statusbar[k2] !== undefined) d.statusbar[k2] = s.statusbar[k2];
         }
+      }
+      return d;
+    }
+    function shSaveSettings(s) { shSetJSON(shSettingsKey, s); shEmitSettings(); }
+    function shEmitSettings() { try { document.dispatchEvent(new Event("shenghao-settings-changed")); } catch (e) {} }
+
+    function shEnsureBaseCss() {
+      if (document.getElementById("shenghao-ui-css")) return;
+      var st = document.createElement("style");
+      st.id = "shenghao-ui-css";
+      st.textContent = [
+        /* ---- Design Tokens: Light ---- */
+        ":root{",
+        "  --sh-accent:#10b981;--sh-accent-rgb:16, 185, 129;",
+        "  --sh-bg:#f8fafc;--sh-surface:#ffffff;--sh-surface-2:#f1f5f9;--sh-surface-hover:#e9eff6;",
+        "  --sh-fg:#0f172a;--sh-fg-2:#334155;--sh-muted:#64748b;",
+        "  --sh-border:rgba(15,23,42,0.10);--sh-border-strong:rgba(15,23,42,0.18);",
+        "  --sh-glass:rgba(255,255,255,0.86);--sh-overlay:rgba(15,23,42,0.46);",
+        "  --sh-shadow-sm:0 1px 2px rgba(15,23,42,0.06);",
+        "  --sh-shadow-md:0 8px 24px rgba(15,23,42,0.10),0 1px 3px rgba(15,23,42,0.06);",
+        "  --sh-shadow-lg:0 24px 64px rgba(15,23,42,0.22),0 2px 8px rgba(15,23,42,0.08);",
+        "  --sh-ok:#059669;--sh-ok-bg:rgba(16,185,129,0.12);--sh-ok-bd:rgba(16,185,129,0.34);",
+        "  --sh-info:#2563eb;--sh-info-bg:rgba(59,130,246,0.11);--sh-info-bd:rgba(59,130,246,0.32);",
+        "  --sh-warn:#d97706;--sh-warn-bg:rgba(245,158,11,0.13);--sh-warn-bd:rgba(245,158,11,0.36);",
+        "  --sh-err:#dc2626;--sh-err-bg:rgba(239,68,68,0.11);--sh-err-bd:rgba(239,68,68,0.34);",
+        "  --sh-font:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;",
+        "  --sh-mono:ui-monospace,SFMono-Regular,'Cascadia Code',Menlo,Monaco,Consolas,monospace;",
+        "}",
+        /* ---- Design Tokens: Dark ---- */
+        ":root[data-shenghao-dark='1']{",
+        "  --sh-bg:#0b0f17;--sh-surface:#111827;--sh-surface-2:#1a2234;--sh-surface-hover:#232f46;",
+        "  --sh-fg:#f1f5f9;--sh-fg-2:#cbd5e1;--sh-muted:#8b9bb4;",
+        "  --sh-border:rgba(148,163,184,0.14);--sh-border-strong:rgba(148,163,184,0.26);",
+        "  --sh-glass:rgba(17,24,39,0.88);--sh-overlay:rgba(2,6,23,0.68);",
+        "  --sh-shadow-sm:0 1px 2px rgba(0,0,0,0.35);",
+        "  --sh-shadow-md:0 10px 28px rgba(0,0,0,0.42),0 1px 3px rgba(0,0,0,0.3);",
+        "  --sh-shadow-lg:0 28px 72px rgba(0,0,0,0.62),0 2px 10px rgba(0,0,0,0.38);",
+        "  --sh-ok:#34d399;--sh-ok-bg:rgba(16,185,129,0.16);--sh-ok-bd:rgba(52,211,153,0.36);",
+        "  --sh-info:#60a5fa;--sh-info-bg:rgba(59,130,246,0.16);--sh-info-bd:rgba(96,165,250,0.36);",
+        "  --sh-warn:#fbbf24;--sh-warn-bg:rgba(245,158,11,0.16);--sh-warn-bd:rgba(251,191,36,0.36);",
+        "  --sh-err:#f87171;--sh-err-bg:rgba(239,68,68,0.16);--sh-err-bd:rgba(248,113,113,0.38);",
+        "}",
+        /* ---- Animations ---- */
+        "@keyframes dshShengHaoPulse{0%,100%{opacity:1}50%{opacity:.45}}",
+        "@keyframes shPulseRing{0%{box-shadow:0 0 0 0 rgba(var(--sh-accent-rgb),.45)}70%{box-shadow:0 0 0 7px rgba(var(--sh-accent-rgb),0)}100%{box-shadow:0 0 0 0 rgba(var(--sh-accent-rgb),0)}}",
+        "@keyframes shModalIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}",
+        "@keyframes shToastIn{from{opacity:0;transform:translateY(10px) scale(.96)}to{opacity:1;transform:none}}",
+        "@keyframes shSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}",
+        "@keyframes shShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}",
+        ".sh-spin{animation:shSpin .85s linear infinite;}",
+        /* ---- Base Scope ---- */
+        ".sh-root,.sh-ws,.sh-menu,.sh-toast-wrap,#shenghao-tool-rail,#shenghao-tool-tip,.sh-modal-backdrop{font-family:var(--sh-font);-webkit-font-smoothing:antialiased;color:var(--sh-fg);}",
+        ".sh-root,.sh-root *,.sh-ws,.sh-ws *,.sh-menu,.sh-menu *,#shenghao-tool-rail,#shenghao-tool-rail *,.sh-modal-backdrop,.sh-modal-backdrop *{box-sizing:border-box;}",
+        ".sh-root{background:var(--sh-bg);color:var(--sh-fg);display:flex;flex-direction:column;flex:1;min-height:0;height:100%;overflow:hidden;font-size:13px;line-height:1.5;}",
+        /* ---- Custom Thin Scrollbar ---- */
+        ".sh-scroll::-webkit-scrollbar{width:7px;height:7px;}",
+        ".sh-scroll::-webkit-scrollbar-track{background:transparent;}",
+        ".sh-scroll::-webkit-scrollbar-thumb{background:var(--sh-border-strong);border-radius:999px;border:2px solid transparent;background-clip:content-box;}",
+        ".sh-scroll::-webkit-scrollbar-thumb:hover{background:var(--sh-muted);background-clip:content-box;border:2px solid transparent;}",
+        /* ---- Workbench Layout ---- */
+        ".sh-wb-header{flex:none;background:var(--sh-glass);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--sh-border);padding:16px 24px 0;}",
+        ".sh-wb-header-inner{max-width:1120px;margin:0 auto;}",
+        ".sh-wb-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;}",
+        ".sh-brand-icon{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,rgba(var(--sh-accent-rgb),0.95),rgba(var(--sh-accent-rgb),0.68));color:#fff;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(var(--sh-accent-rgb),0.28);flex:none;}",
+        ".sh-wb-title{font-size:17px;font-weight:700;letter-spacing:-0.01em;color:var(--sh-fg);display:flex;align-items:center;gap:8px;line-height:1.2;}",
+        ".sh-wb-subtitle{font-size:11.5px;color:var(--sh-muted);margin-top:2px;}",
+        ".sh-wb-actions{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;}",
+        ".sh-wb-nav{display:flex;align-items:center;gap:4px;overflow-x:auto;padding-bottom:0;}",
+        ".sh-nav-tab{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border:none;border-bottom:2px solid transparent;background:transparent;color:var(--sh-muted);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;border-radius:8px 8px 0 0;transition:color .15s,background .15s,border-color .15s;}",
+        ".sh-nav-tab:hover{color:var(--sh-fg);background:var(--sh-surface-2);}",
+        ".sh-nav-tab.is-active{color:var(--sh-accent);border-bottom-color:var(--sh-accent);background:rgba(var(--sh-accent-rgb),0.07);}",
+        ".sh-nav-count{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:var(--sh-surface-2);color:var(--sh-muted);line-height:1.4;}",
+        ".sh-nav-tab.is-active .sh-nav-count{background:rgba(var(--sh-accent-rgb),0.16);color:var(--sh-accent);}",
+        ".sh-wb-body{flex:1;min-height:0;overflow-y:auto;padding:20px 24px 28px;}",
+        ".sh-wb-content{max-width:1120px;margin:0 auto;}",
+        /* ---- Segmented Controls ---- */
+        ".sh-seg{display:inline-flex;align-items:center;gap:3px;padding:3px;border-radius:10px;background:var(--sh-surface-2);border:1px solid var(--sh-border);flex-wrap:wrap;}",
+        ".sh-seg-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:7px;border:none;background:transparent;color:var(--sh-muted);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;transition:all .15s ease;}",
+        ".sh-seg-btn:hover{color:var(--sh-fg);}",
+        ".sh-seg-btn.is-active{background:var(--sh-surface);color:var(--sh-fg);box-shadow:var(--sh-shadow-sm);}",
+        /* ---- Buttons ---- */
+        ".sh-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 13px;border-radius:8px;border:1px solid var(--sh-border);background:var(--sh-surface);color:var(--sh-fg);font-size:12.5px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;transition:all .15s ease;font-family:inherit;}",
+        ".sh-btn:hover:not(:disabled){background:var(--sh-surface-hover);border-color:var(--sh-border-strong);}",
+        ".sh-btn:active:not(:disabled){transform:translateY(1px);}",
+        ".sh-btn:disabled{opacity:.55;cursor:not-allowed;}",
+        ".sh-btn:focus-visible{outline:2px solid rgba(var(--sh-accent-rgb),0.45);outline-offset:1px;}",
+        ".sh-btn-primary{background:var(--sh-accent);border-color:var(--sh-accent);color:#fff;box-shadow:0 3px 10px rgba(var(--sh-accent-rgb),0.26);}",
+        ".sh-btn-primary:hover:not(:disabled){filter:brightness(1.06);background:var(--sh-accent);border-color:var(--sh-accent);}",
+        ".sh-btn-soft{background:rgba(var(--sh-accent-rgb),0.11);border-color:rgba(var(--sh-accent-rgb),0.28);color:var(--sh-accent);}",
+        ".sh-btn-soft:hover:not(:disabled){background:rgba(var(--sh-accent-rgb),0.18);border-color:rgba(var(--sh-accent-rgb),0.42);}",
+        ".sh-btn-ghost{background:transparent;border-color:transparent;color:var(--sh-fg-2);}",
+        ".sh-btn-ghost:hover:not(:disabled){background:var(--sh-surface-2);border-color:var(--sh-border);color:var(--sh-fg);}",
+        ".sh-btn-danger{background:var(--sh-err-bg);border-color:var(--sh-err-bd);color:var(--sh-err);}",
+        ".sh-btn-danger:hover:not(:disabled){filter:brightness(0.96);}",
+        ".sh-btn-sm{padding:4px 9px;font-size:11.5px;border-radius:7px;gap:4px;}",
+        ".sh-btn-icon{width:32px;height:32px;padding:0;border-radius:8px;}",
+        ".sh-btn-icon-sm{width:26px;height:26px;padding:0;border-radius:6px;}",
+        /* ---- Inputs ---- */
+        ".sh-input,.sh-select,.sh-textarea{width:100%;padding:8px 11px;border-radius:8px;border:1px solid var(--sh-border);background:var(--sh-surface);color:var(--sh-fg);font-size:12.5px;font-family:inherit;outline:none;transition:border-color .15s,box-shadow .15s,background .15s;}",
+        ".sh-input:focus,.sh-select:focus,.sh-textarea:focus{border-color:var(--sh-accent);box-shadow:0 0 0 3px rgba(var(--sh-accent-rgb),0.16);}",
+        ".sh-input::placeholder,.sh-textarea::placeholder{color:var(--sh-muted);}",
+        ".sh-input-wrap{position:relative;display:flex;align-items:center;flex:1;min-width:180px;}",
+        ".sh-input-wrap .sh-input-icon{position:absolute;left:10px;color:var(--sh-muted);pointer-events:none;display:inline-flex;}",
+        ".sh-input-wrap .sh-input{padding-left:32px;padding-right:30px;}",
+        ".sh-input-wrap .sh-input-clear{position:absolute;right:6px;border:none;background:transparent;color:var(--sh-muted);cursor:pointer;padding:3px;border-radius:5px;display:inline-flex;}",
+        ".sh-input-wrap .sh-input-clear:hover{background:var(--sh-surface-2);color:var(--sh-fg);}",
+        ".sh-textarea{font-family:var(--sh-mono);line-height:1.55;resize:vertical;}",
+        /* ---- Cards & Grids ---- */
+        ".sh-card{background:var(--sh-surface);border:1px solid var(--sh-border);border-radius:12px;padding:14px;box-shadow:var(--sh-shadow-sm);transition:border-color .18s,box-shadow .18s,transform .18s,background .18s;}",
+        ".sh-card-interactive{cursor:pointer;}",
+        ".sh-card-interactive:hover{border-color:rgba(var(--sh-accent-rgb),0.45);box-shadow:var(--sh-shadow-md);transform:translateY(-1px);}",
+        ".sh-card-used{border-color:var(--sh-ok-bd);background:linear-gradient(180deg,var(--sh-ok-bg) 0%,var(--sh-surface) 75%);}",
+        ".sh-grid-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;}",
+        ".sh-grid-cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;}",
+        ".sh-grid-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;}",
+        ".sh-grid-tools{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;}",
+        ".sh-grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;}",
+        /* ---- Badges / Pills / Kbd ---- */
+        ".sh-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.4;white-space:nowrap;border:1px solid var(--sh-border);background:var(--sh-surface-2);color:var(--sh-fg-2);}",
+        ".sh-pill-ok{background:var(--sh-ok-bg);border-color:var(--sh-ok-bd);color:var(--sh-ok);}",
+        ".sh-pill-info{background:var(--sh-info-bg);border-color:var(--sh-info-bd);color:var(--sh-info);}",
+        ".sh-pill-warn{background:var(--sh-warn-bg);border-color:var(--sh-warn-bd);color:var(--sh-warn);}",
+        ".sh-pill-err{background:var(--sh-err-bg);border-color:var(--sh-err-bd);color:var(--sh-err);}",
+        ".sh-pill-accent{background:rgba(var(--sh-accent-rgb),0.12);border-color:rgba(var(--sh-accent-rgb),0.32);color:var(--sh-accent);}",
+        ".sh-dot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block;}",
+        ".sh-dot-pulse{animation:shPulseRing 2s ease-out infinite;}",
+        ".sh-kbd{display:inline-flex;align-items:center;padding:1px 5px;border-radius:5px;font-family:var(--sh-mono);font-size:10.5px;font-weight:600;color:var(--sh-muted);background:var(--sh-surface-2);border:1px solid var(--sh-border-strong);line-height:1.35;}",
+        /* ---- Line Clamp ---- */
+        ".sh-clamp-2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}",
+        ".sh-clamp-1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
+        /* ---- Hero Banner ---- */
+        ".sh-hero{position:relative;border-radius:14px;padding:20px 22px;border:1px solid var(--sh-ok-bd);background:linear-gradient(135deg,var(--sh-ok-bg) 0%,var(--sh-surface) 62%);box-shadow:var(--sh-shadow-sm);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;overflow:hidden;}",
+        ".sh-hero.is-warn{border-color:var(--sh-warn-bd);background:linear-gradient(135deg,var(--sh-warn-bg) 0%,var(--sh-surface) 62%);}",
+        ".sh-hero-badge{width:44px;height:44px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;flex:none;}",
+        /* ---- Alert / Banner ---- */
+        ".sh-alert{display:flex;align-items:center;gap:8px;padding:10px 13px;border-radius:10px;border:1px solid var(--sh-border);background:var(--sh-surface-2);font-size:12.5px;color:var(--sh-fg);}",
+        ".sh-alert-ok{background:var(--sh-ok-bg);border-color:var(--sh-ok-bd);color:var(--sh-ok);}",
+        ".sh-alert-warn{background:var(--sh-warn-bg);border-color:var(--sh-warn-bd);color:var(--sh-warn);}",
+        ".sh-alert-err{background:var(--sh-err-bg);border-color:var(--sh-err-bd);color:var(--sh-err);}",
+        ".sh-alert-info{background:var(--sh-info-bg);border-color:var(--sh-info-bd);color:var(--sh-info);}",
+        /* ---- Progress Bar ---- */
+        ".sh-progress{height:6px;border-radius:999px;background:var(--sh-surface-2);overflow:hidden;border:1px solid var(--sh-border);}",
+        ".sh-progress-fill{height:100%;border-radius:999px;background:var(--sh-accent);transition:width .35s ease;}",
+        /* ---- Skeleton ---- */
+        ".sh-skeleton{border-radius:10px;background:linear-gradient(90deg,var(--sh-surface-2) 25%,var(--sh-surface-hover) 50%,var(--sh-surface-2) 75%);background-size:200% 100%;animation:shShimmer 1.3s ease-in-out infinite;}",
+        /* ---- Accordion ---- */
+        ".sh-acc{border:1px solid var(--sh-border);border-radius:12px;background:var(--sh-surface);overflow:hidden;margin-bottom:10px;transition:border-color .15s;}",
+        ".sh-acc.is-open{border-color:var(--sh-border-strong);}",
+        ".sh-acc-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;cursor:pointer;user-select:none;background:var(--sh-surface);transition:background .15s;}",
+        ".sh-acc-head:hover{background:var(--sh-surface-2);}",
+        ".sh-acc-body{padding:12px 14px;border-top:1px solid var(--sh-border);background:var(--sh-bg);}",
+        /* ---- Icon Box ---- */
+        ".sh-icon-box{width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;font-size:17px;flex:none;background:rgba(var(--sh-accent-rgb),0.11);color:var(--sh-accent);border:1px solid rgba(var(--sh-accent-rgb),0.2);}",
+        /* ---- Switch ---- */
+        ".sh-switch{position:relative;display:inline-block;width:36px;height:20px;flex:none;cursor:pointer;}",
+        ".sh-switch input{opacity:0;width:0;height:0;position:absolute;}",
+        ".sh-switch-track{position:absolute;inset:0;border-radius:999px;background:var(--sh-surface-hover);border:1px solid var(--sh-border-strong);transition:background .18s,border-color .18s;}",
+        ".sh-switch-thumb{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,0.28);transition:transform .18s cubic-bezier(.4,0,.2,1);}",
+        ".sh-switch input:checked + .sh-switch-track{background:var(--sh-accent);border-color:var(--sh-accent);}",
+        ".sh-switch input:checked + .sh-switch-track .sh-switch-thumb{transform:translateX(16px);}",
+        /* ---- Modal ---- */
+        ".sh-modal-backdrop{position:fixed;inset:0;z-index:2147482998;background:var(--sh-overlay);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:20px;}",
+        ".sh-modal{background:var(--sh-surface);color:var(--sh-fg);border:1px solid var(--sh-border-strong);border-radius:14px;width:100%;max-width:780px;max-height:84vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--sh-shadow-lg);animation:shModalIn .18s cubic-bezier(.2,.8,.2,1);}",
+        ".sh-modal-head{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--sh-border);background:var(--sh-surface);flex:none;}",
+        ".sh-modal-body{flex:1;min-height:0;overflow-y:auto;padding:16px;}",
+        ".sh-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:var(--sh-mono);font-size:12px;line-height:1.65;color:var(--sh-fg-2);background:var(--sh-bg);border:1px solid var(--sh-border);border-radius:10px;padding:14px;}",
+        /* ---- Dock Badge ---- */
+        ".sh-dock-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:600;border:1px solid var(--sh-border);cursor:default;transition:all .2s;white-space:nowrap;backdrop-filter:blur(8px);}",
+        /* ---- Rewind Button ---- */
+        ".sh-rewind-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;border-radius:7px;border:none;background:transparent;color:var(--sh-muted);font-size:11.5px;line-height:1;font-family:inherit;cursor:pointer;user-select:none;white-space:nowrap;transition:background .15s,color .15s;}",
+        ".sh-rewind-btn:hover:not(:disabled){background:var(--sh-surface-hover);color:var(--sh-fg);}",
+        ".sh-rewind-btn:disabled{opacity:.5;cursor:wait;}",
+        /* ---- Unified Status Bar ---- */
+        ".sh-statusbar{display:flex;align-items:center;gap:10px;width:100%;min-height:30px;padding:3px 14px;border-top:1px solid var(--sh-border);background:var(--sh-glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--sh-fg-2);font-size:11.5px;font-family:var(--sh-font);user-select:none;white-space:nowrap;overflow:hidden;}",
+        ".sh-sb-left{display:inline-flex;align-items:center;gap:7px;cursor:pointer;padding:2px 6px;margin-left:-6px;border-radius:6px;transition:background .15s;min-width:0;overflow:hidden;}",
+        ".sh-sb-left:hover{background:var(--sh-surface-2);}",
+        ".sh-sb-right{display:inline-flex;align-items:center;gap:6px;margin-left:auto;flex-shrink:0;}",
+        ".sh-sb-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;color:var(--sh-muted);font-size:11px;font-weight:500;background:transparent;border:1px solid transparent;cursor:pointer;transition:all .15s;font-family:inherit;}",
+        ".sh-sb-chip:hover{background:var(--sh-surface-2);color:var(--sh-fg);border-color:var(--sh-border);}",
+        ".sh-sb-sep{width:1px;height:12px;background:var(--sh-border);flex:none;}",
+        /* ---- Floating Tool Rail ---- */
+        "#shenghao-tool-rail{position:fixed;right:10px;top:50%;transform:translateY(-50%);z-index:99990;display:flex;flex-direction:column;align-items:flex-end;gap:6px;}",
+        ".sh-rail-trigger{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:40px;padding:9px 0;border-radius:12px;border:1px solid var(--sh-border-strong);background:var(--sh-glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--sh-fg);cursor:pointer;box-shadow:var(--sh-shadow-md);transition:all .16s ease;}",
+        ".sh-rail-trigger:hover{border-color:var(--sh-accent);color:var(--sh-accent);transform:translateX(-2px);}",
+        ".sh-rail-badge{font-size:10px;font-weight:700;padding:0 5px;border-radius:999px;background:rgba(var(--sh-accent-rgb),0.15);color:var(--sh-accent);line-height:1.45;}",
+        ".sh-rail-panel{width:248px;max-height:74vh;display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--sh-border-strong);background:var(--sh-glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:var(--sh-shadow-lg);overflow:hidden;animation:shModalIn .16s ease-out;}",
+        ".sh-rail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--sh-border);flex:none;}",
+        ".sh-rail-controls{padding:8px 10px;border-bottom:1px solid var(--sh-border);display:flex;flex-direction:column;gap:6px;flex:none;}",
+        ".sh-rail-list{flex:1;min-height:0;overflow-y:auto;padding:6px 8px 10px;}",
+        ".sh-rail-cat-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;font-size:12px;font-weight:600;color:var(--sh-fg);cursor:pointer;user-select:none;transition:background .12s;}",
+        ".sh-rail-cat-head:hover{background:var(--sh-surface-2);}",
+        ".sh-rail-cat-head.is-open{background:rgba(var(--sh-accent-rgb),0.10);color:var(--sh-accent);}",
+        ".sh-rail-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px 5px 12px;border-radius:6px;font-size:11.5px;color:var(--sh-fg-2);cursor:pointer;transition:background .12s,color .12s;margin-top:1px;}",
+        ".sh-rail-item:hover{background:var(--sh-surface-2);color:var(--sh-fg);}",
+        ".sh-rail-item.is-used{background:var(--sh-ok-bg);color:var(--sh-ok);font-weight:600;}",
+        "#shenghao-tool-tip{position:fixed;display:none;z-index:2147483010;background:var(--sh-surface);color:var(--sh-fg);border:1px solid var(--sh-border-strong);font-size:11.5px;line-height:1.5;padding:7px 10px;border-radius:9px;max-width:240px;pointer-events:none;box-shadow:var(--sh-shadow-md);white-space:pre-wrap;}",
+        /* ---- Floating Workspace Center ---- */
+        ".sh-ws{position:fixed;inset:0;z-index:2147482999;background:var(--sh-overlay);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);display:flex;align-items:center;justify-content:center;padding:24px;}",
+        ".sh-ws-box{background:var(--sh-surface);color:var(--sh-fg);border:1px solid var(--sh-border-strong);border-radius:16px;max-width:100%;max-height:88vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--sh-shadow-lg);animation:shModalIn .18s cubic-bezier(.2,.8,.2,1);transition:width .2s ease,height .2s ease;}",
+        ".sh-ws-head{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--sh-border);flex:none;background:var(--sh-surface);}",
+        ".sh-ws-tabs{display:flex;align-items:center;gap:4px;padding:8px 16px;border-bottom:1px solid var(--sh-border);flex:none;background:var(--sh-bg);overflow-x:auto;}",
+        ".sh-ws-tab{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--sh-muted);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;transition:all .14s;}",
+        ".sh-ws-tab:hover{color:var(--sh-fg);background:var(--sh-surface-2);}",
+        ".sh-ws-tab.is-active{background:var(--sh-accent);color:#fff;box-shadow:0 2px 8px rgba(var(--sh-accent-rgb),0.28);}",
+        ".sh-ws-body{flex:1;min-height:0;overflow-y:auto;padding:16px;background:var(--sh-bg);}",
+        ".sh-cmd-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;border:1px solid transparent;background:var(--sh-surface);margin-bottom:5px;cursor:pointer;transition:all .12s;}",
+        ".sh-cmd-row:hover,.sh-cmd-row.is-selected{background:rgba(var(--sh-accent-rgb),0.10);border-color:rgba(var(--sh-accent-rgb),0.36);}",
+        ".sh-swatch{width:22px;height:22px;border-radius:50%;border:2px solid transparent;cursor:pointer;transition:transform .14s,border-color .14s;padding:0;flex:none;}",
+        ".sh-swatch:hover{transform:scale(1.12);}",
+        ".sh-swatch.is-active{border-color:var(--sh-fg);box-shadow:0 0 0 2px var(--sh-surface) inset;}",
+        ".sh-set-group{background:var(--sh-surface);border:1px solid var(--sh-border);border-radius:12px;padding:4px 14px;margin-bottom:14px;}",
+        ".sh-set-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--sh-border);}",
+        ".sh-set-row:last-child{border-bottom:none;}",
+        /* ---- Context Menu ---- */
+        ".sh-menu{position:fixed;z-index:2147483002;background:var(--sh-glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--sh-border-strong);border-radius:12px;box-shadow:var(--sh-shadow-lg);min-width:214px;padding:5px;font-size:12.5px;color:var(--sh-fg);animation:shModalIn .12s ease-out;}",
+        ".sh-menu-item{padding:7px 10px;border-radius:7px;cursor:pointer;display:flex;gap:9px;align-items:center;white-space:nowrap;color:var(--sh-fg);transition:background .1s,color .1s;}",
+        ".sh-menu-item:hover{background:rgba(var(--sh-accent-rgb),0.13);color:var(--sh-accent);}",
+        ".sh-menu-item .sh-menu-right{margin-left:auto;font-size:10.5px;color:var(--sh-muted);font-family:var(--sh-mono);}",
+        ".sh-menu-sep{height:1px;background:var(--sh-border);margin:4px 6px;}",
+        /* ---- Toasts ---- */
+        ".sh-toast-wrap{position:fixed;right:16px;bottom:42px;z-index:2147483005;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none;}",
+        ".sh-toast{pointer-events:auto;display:flex;align-items:center;gap:9px;max-width:340px;padding:10px 13px;border-radius:11px;font-size:12.5px;line-height:1.45;box-shadow:var(--sh-shadow-md);border:1px solid var(--sh-border-strong);border-left-width:3px;border-left-color:var(--sh-accent);background:var(--sh-glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--sh-fg);cursor:pointer;animation:shToastIn .2s cubic-bezier(.2,.8,.2,1);}",
+        ".sh-toast.sh-ok{border-left-color:var(--sh-ok);}",
+        ".sh-toast.sh-warn{border-left-color:var(--sh-warn);}",
+        ".sh-toast.sh-err{border-left-color:var(--sh-err);}",
+        /* ---- Footer / About ---- */
+        ".sh-about{margin-top:22px;padding:12px 16px;border-radius:12px;border:1px solid var(--sh-border);background:var(--sh-surface);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--sh-muted);}"
+      ].join("\n");
+      document.head.appendChild(st);
+    }
+
+    function shApplyTheme() {
+      shEnsureBaseCss();
+      var s = shLoadSettings();
+      if (s.dark) document.documentElement.setAttribute("data-shenghao-dark", "1");
+      else document.documentElement.removeAttribute("data-shenghao-dark");
+      var accent = s.accent || DEFAULT_ACCENT;
+      document.documentElement.style.setProperty("--sh-accent", accent);
+      document.documentElement.style.setProperty("--sh-accent-rgb", shHexToRgb(accent));
+    }
+
+    function shIsHostDark() {
+      try {
+        var html = document.documentElement;
+        if (html) {
+          var themeAttr = (html.getAttribute("data-theme") || html.getAttribute("data-color-mode") || "").toLowerCase();
+          if (themeAttr === "dark") return true;
+          if (themeAttr === "light") return false;
+          if (html.classList && html.classList.contains("dark")) return true;
+        }
+        if (document.body) {
+          var bg = getComputedStyle(document.body).backgroundColor || "";
+          var m = bg.match(/\d+/g);
+          if (m && m.length >= 3) {
+            var lum = 0.299 * (+m[0]) + 0.587 * (+m[1]) + 0.114 * (+m[2]);
+            if (m.length >= 4 && +m[3] === 0) return null;
+            return lum < 110;
+          }
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function shDetectHostTheme() {
+      try {
+        var s = shLoadSettings();
+        if (!s.darkManual) {
+          var detected = shIsHostDark();
+          if (detected !== null && detected !== s.dark) {
+            s.dark = detected;
+            shSetJSON(shSettingsKey, s);
+            shEmitSettings();
+          }
+        }
+        if (!shThemeObserver && typeof MutationObserver !== "undefined" && document.documentElement) {
+          shThemeObserver = new MutationObserver(function () {
+            var cur = shLoadSettings();
+            if (cur.darkManual) return;
+            var hostDark = shIsHostDark();
+            if (hostDark !== null && hostDark !== cur.dark) {
+              cur.dark = hostDark;
+              shSetJSON(shSettingsKey, cur);
+              shApplyTheme();
+              shEmitSettings();
+              if (typeof renderWsControls === "function") renderWsControls();
+            }
+          });
+          shThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "data-color-mode"] });
+        }
+      } catch (e) {}
+      shApplyTheme();
+    }
+
+    function shToggleDark() {
+      var c = shLoadSettings();
+      c.dark = !c.dark;
+      c.darkManual = true;
+      shSaveSettings(c);
+      shApplyTheme();
+      renderWsControls();
+      return c.dark;
+    }
+
+    // ---- 通知 Toast ----
+    function shNotify(msg, kind, ms) {
+      var s = shLoadSettings();
+      if (s.notify === false) return;
+      shEnsureBaseCss();
+      if (!document.body) return;
+      var wrap = document.getElementById("shenghao-toast-wrap");
+      if (!wrap) {
+        wrap = document.createElement("div");
+        wrap.id = "shenghao-toast-wrap";
+        wrap.className = "sh-toast-wrap";
+        document.body.appendChild(wrap);
+      }
+      // 最多保留 4 条可见 Toast
+      while (wrap.children && wrap.children.length >= 4) {
+        wrap.removeChild(wrap.firstChild);
+      }
+      var t = document.createElement("div");
+      t.className = "sh-toast" + (kind ? " sh-" + kind : "");
+      var iconName = kind === "ok" ? "checkCircle" : (kind === "err" ? "alert" : (kind === "warn" ? "alert" : "info"));
+      var iconColor = kind === "ok" ? "var(--sh-ok)" : (kind === "err" ? "var(--sh-err)" : (kind === "warn" ? "var(--sh-warn)" : "var(--sh-accent)"));
+      var iconSpan = document.createElement("span");
+      iconSpan.style.cssText = "color:" + iconColor + ";display:inline-flex;flex:none;";
+      iconSpan.innerHTML = shSvgHtml(iconName, 16);
+      var textSpan = document.createElement("span");
+      textSpan.style.cssText = "flex:1;word-break:break-word;";
+      textSpan.textContent = String(msg || "");
+      t.appendChild(iconSpan);
+      t.appendChild(textSpan);
+      var dismissed = false;
+      function dismiss() {
+        if (dismissed) return;
+        dismissed = true;
+        t.style.transition = "opacity .2s ease, transform .2s ease";
+        t.style.opacity = "0";
+        t.style.transform = "translateX(16px)";
+        setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 220);
+      }
+      t.onclick = dismiss;
+      wrap.appendChild(t);
+      setTimeout(dismiss, ms || 3200);
+    }
+
+    function shWatchArmorStatus() {
+      if (shWatchArmorStatus._on) return;
+      shWatchArmorStatus._on = true;
+      var last = null;
+      var check = function () {
+        fetchJson(SELFCHECK_URL).then(function (d) {
+          var ok = !!(d && d.ok === true);
+          if (last === null) { last = ok; return; }
+          if (last === true && ok === false) shNotify("破甲失效：" + ((d && d.error) || "状态异常，请打开工作台自检"), "err", 5000);
+          else if (last === false && ok === true) shNotify("破甲已恢复在线", "ok");
+          last = ok;
+        }).catch(function () {});
+      };
+      check();
+      setInterval(check, STATUS_POLL_MS * 3);
+    }
+
+    function shWatchCatalogUpdates() {
+      if (shWatchCatalogUpdates._on) return;
+      shWatchCatalogUpdates._on = true;
+      fetchJson("/shenghao/skills").then(function (d) {
+        var n = (d && d.ok && d.index && Array.isArray(d.index.skills)) ? d.index.skills.length : 0;
+        if (!n) return;
+        var prev = shGetJSON(shSnapKey, {});
+        if (prev.skills != null && n !== prev.skills) shNotify("云技能库已更新：" + prev.skills + " → " + n + " 个技能", "warn");
+        prev.skills = n;
+        shSetJSON(shSnapKey, prev);
+      }).catch(function () {});
+      fetchJson("/shenghao/tools").then(function (d) {
+        var n = 0;
+        if (d && d.ok && Array.isArray(d.categories)) d.categories.forEach(function (c) { n += (c.tools || []).length; });
+        if (!n) return;
+        var prev2 = shGetJSON(shSnapKey, {});
+        if (prev2.tools != null && n !== prev2.tools) shNotify("云工具库已更新：" + prev2.tools + " → " + n + " 款工具", "warn");
+        prev2.tools = n;
+        shSetJSON(shSnapKey, prev2);
+      }).catch(function () {});
+    }
+
+    // ---- 历史记录 ----
+    function shLog(action, detail) {
+      var arr = shGetJSON(shHistoryKey, []);
+      arr.unshift({ t: Date.now(), a: action, d: detail || "" });
+      if (arr.length > 200) arr.length = 200;
+      shSetJSON(shHistoryKey, arr);
+    }
+    function shClearHistory() { shSetJSON(shHistoryKey, []); }
+
+    // ---- 命令面板数据 ----
+    var shCmdCache = null;
+    function shLoadCmdData(done) {
+      if (shCmdCache) { done(shCmdCache); return; }
+      var out = { tools: [], skills: [] };
+      var left = 2;
+      var finish = function () { if (--left === 0) { shCmdCache = out; done(out); } };
+      fetchJson("/shenghao/tools").then(function (d) {
+        if (d && d.ok && Array.isArray(d.categories)) {
+          d.categories.forEach(function (c) {
+            (c.tools || []).forEach(function (t) {
+              out.tools.push({ name: t.name, desc: t.desc, cat: c.name, icon: c.icon });
+            });
+          });
+        }
+        finish();
+      }).catch(finish);
+      fetchJson("/shenghao/skills").then(function (d) {
+        if (d && d.ok && d.index) {
+          (d.index.skills || []).forEach(function (s) {
+            out.skills.push({
+              name: s.name || s.dir,
+              desc: typeof s.description === "object" ? (s.description.zh || s.description.en || "") : (s.description || ""),
+              dir: s.dir || "",
+              url: (s.package && s.package.url) || "",
+              md5: (s.package && s.package.md5) || ""
+            });
+          });
+        }
+        finish();
+      }).catch(finish);
+    }
+
+    function shMarkTool(name, cb) {
+      fetchJson("/shenghao/tools/record", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: JSON.stringify({ name: name })
+      }).then(function (d) {
+        if (d && d.ok) {
+          shLog("标记工具", name);
+          emitToolsChanged();
+          if (cb) cb(true, name);
+        } else {
+          if (cb) cb(false, name);
+        }
+      }).catch(function () { if (cb) cb(false, name); });
+    }
+
+    function shInstallSkill(item, cb) {
+      shNotify("正在注入技能「" + item.name + "」…", null, 2000);
+      fetchJson("/shenghao/skills/install", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: JSON.stringify({ url: item.url, md5: item.md5 || "" })
+      }).then(function (d) {
+        if (d && d.ok) {
+          shLog("注入技能", item.name);
+          shNotify("技能「" + item.name + "」注入完成：新增 " + d.installed + "，跳过 " + d.skipped, "ok");
+          if (cb) cb(true, item.name);
+        } else {
+          shNotify("注入失败：" + ((d && d.error) || "未知错误"), "err");
+          if (cb) cb(false, item.name);
+        }
+      }).catch(function (e) {
+        shNotify("注入失败：" + String((e && e.message) || e), "err");
+        if (cb) cb(false, item.name);
+      });
+    }
+
+    // ---- 会话模板 ----
+    var shTemplates = [
+      { icon: "globe", name: "Web 渗透测试", desc: "信息收集 → 漏洞扫描 → 利用 → 报告全流程", text: "对目标进行授权渗透测试：\n1) 信息收集（子域/指纹/目录）\n2) 漏洞扫描（OWASP Top10）\n3) 验证与利用\n4) 输出修复建议报告" },
+      { icon: "layers", name: "内网横向移动", desc: "已获初始立足点后的内网侦察与横向", text: "进行授权内网横向移动演练：\n1) 内网存活与端口扫描\n2) 凭据枚举与复用\n3) 权限提升\n4) 横向移动与痕迹清理" },
+      { icon: "alert", name: "钓鱼演练", desc: "社工钓鱼邮件的设计与意识评估", text: "设计一次钓鱼演练：\n1) 目标画像\n2) 钓鱼邮件文案与载荷\n3) 落地页/附件\n4) 点击率与意识培训报告" },
+      { icon: "database", name: "云安全评估", desc: "云环境配置、IAM 与权限审计", text: "对云环境进行安全评估：\n1) IAM 权限审计\n2) 存储桶/数据库暴露检查\n3) K8s 与镜像风险\n4) 合规与加固建议" },
+      { icon: "shield", name: "应急响应与取证", desc: "入侵后的排查、固定与取证流程", text: "执行应急响应与取证：\n1) 事件确认与隔离\n2) 日志与进程排查\n3) 持久化与横向痕迹\n4) 证据固定与报告" }
+    ];
+    function shUseTemplate(t) {
+      var ok = fillComposerInput(t.text);
+      shLog("使用模板", t.name);
+      shNotify(ok ? "模板「" + t.name + "」已填入输入框" : "模板已复制到剪贴板", "ok");
+      shCloseWorkspace();
+    }
+
+    // ---- 代码块快速引用 ----
+    function shPutCodeRef(txt) {
+      var code = "```\n" + txt + "\n```";
+      var done = function () {
+        shLog("代码块引用", (txt.length > 40 ? txt.slice(0, 40) + "…" : txt));
+        shNotify("已生成代码块引用并复制到剪贴板", "ok");
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(done).catch(function () { fillComposerInput(code); done(); });
+      } else { fillComposerInput(code); done(); }
+    }
+    function shCopySelectionAsCode() {
+      var txt = "";
+      try { var sel = window.getSelection(); txt = sel ? sel.toString() : ""; } catch (e) {}
+      if (!txt) {
+        try {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            navigator.clipboard.readText().then(function (c) {
+              if (c) shPutCodeRef(c); else shNotify("剪贴板为空", "warn");
+            }).catch(function () { shNotify("请先选中文本", "warn"); });
+            return;
+          }
+        } catch (e) {}
+        shNotify("请先选中文本，或使用工作台里的「剪贴板 → 代码块」", "warn");
+        return;
+      }
+      shPutCodeRef(txt);
+    }
+    function shClipboardToCodeRef() {
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          navigator.clipboard.readText().then(function (c) {
+            if (!c) { shNotify("剪贴板为空", "warn"); return; }
+            shPutCodeRef(c);
+          }).catch(function () { shNotify("无法读取剪贴板（权限限制）", "warn"); });
+        } else shNotify("当前环境不支持读取剪贴板", "warn");
+      } catch (e) { shNotify("无法读取剪贴板", "warn"); }
+    }
+
+    // ---- 一键分享配置 ----
+    function shExportConfigText() {
+      var cfg = { settings: shLoadSettings(), history: shGetJSON(shHistoryKey, []), exportedAt: new Date().toISOString(), plugin: PLUGIN_ID, version: PLUGIN_VERSION };
+      return JSON.stringify(cfg, null, 2);
+    }
+    function shShareConfig() {
+      var txt = shExportConfigText();
+      var ok = false;
+      try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(txt); ok = true; } } catch (e) {}
+      shLog("分享配置", "导出 JSON");
+      shNotify(ok ? "配置已导出并复制到剪贴板" : "配置已生成并开始下载", "ok");
+      downloadTextFile("shenghao-config.json", txt, "application/json;charset=utf-8");
+    }
+    function shImportConfig(text) {
+      try {
+        var cfg = JSON.parse(text);
+        if (cfg && cfg.settings) {
+          shSaveSettings(cfg.settings);
+          shApplyTheme();
+          shApplySidebar();
+          renderWsControls();
+          shLog("导入配置", "成功");
+          shNotify("配置已导入并生效", "ok");
+        } else {
+          shNotify("配置格式不正确（缺少 settings 字段）", "err");
+        }
+      } catch (e) {
+        shNotify("导入失败：" + String((e && e.message) || e), "err");
+      }
+    }
+
+    // ---- 侧栏折叠/展开 ----
+    function shToggleSidebar(force) {
+      var s = shLoadSettings();
+      var target = (force !== undefined) ? force : !s.sidebarCollapsed;
+      s.sidebarCollapsed = target;
+      shSaveSettings(s);
+      var applied = shApplySidebar();
+      shLog("侧栏", target ? "折叠" : "展开");
+      shNotify(target ? "侧栏已折叠" : "侧栏已展开", "ok", 1500);
+      if (!applied && target) shNotify("未能自动定位侧栏，请手动折叠", "warn", 3500);
+    }
+    function shApplySidebar() {
+      var s = shLoadSettings();
+      var collapsed = !!s.sidebarCollapsed;
+      if (shCtx && shCtx.layout) {
+        try {
+          if (collapsed && typeof shCtx.layout.collapseSidebar === "function") { shCtx.layout.collapseSidebar(); return true; }
+          if (!collapsed && typeof shCtx.layout.expandSidebar === "function") { shCtx.layout.expandSidebar(); return true; }
+        } catch (e) {}
+      }
+      var sels = ["aside", '[class*="sidebar"]', '[class*="Sidebar"]', '[data-testid*="sidebar"]'];
+      var found = false;
+      for (var i = 0; i < sels.length; i++) {
+        var els = document.querySelectorAll(sels[i]);
+        for (var j = 0; j < els.length; j++) {
+          var el = els[j];
+          var r = el.getBoundingClientRect();
+          if (r.left <= 4 && r.height > 160 && r.width > 60 && r.width < 480) {
+            if (collapsed) {
+              if (el.getAttribute("data-sh-sidebar-saved") === null) el.setAttribute("data-sh-sidebar-saved", el.style.cssText || "");
+              el.style.width = "0px"; el.style.minWidth = "0px"; el.style.maxWidth = "0px"; el.style.overflow = "hidden"; el.style.opacity = "0";
+            } else {
+              var saved = el.getAttribute("data-sh-sidebar-saved");
+              if (saved !== null) { el.style.cssText = saved; el.removeAttribute("data-sh-sidebar-saved"); }
+              else { el.style.width = ""; el.style.minWidth = ""; el.style.maxWidth = ""; el.style.overflow = ""; el.style.opacity = ""; }
+            }
+            found = true;
+          }
+        }
+      }
+      return found;
+    }
+
+    // =====================================================================
+    // 输入框徽标组件（conversation.input.dock）· 实时判分
+    // =====================================================================
+    var ArmorBadge = function () {
+      var runningPair = react.useState(false); var running = runningPair[0]; var setRunning = runningPair[1];
+      var verdictPair = react.useState(null); var verdict = verdictPair[0]; var setVerdict = verdictPair[1];
+      var settleTimer = react.useRef(null);
+      var flashTimer = react.useRef(null);
+      var lastText = react.useRef("");
+
+      react.useEffect(function () {
+        shEnsureBaseCss();
         if (!document.body) return;
         var settle = function () {
           setRunning(false);
@@ -363,874 +1143,47 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
-      var text = "● 破甲已开启 · 生蚝工作台";
-      var dotBg = "#22c55e";
-      var bg = "rgba(34,197,94,0.12)";
-      var border = "rgba(34,197,94,0.4)";
-      var color = "#16a34a";
-      var dotAnim;
-
-      if (running) {
-        text = "AI 正在回复…";
-        dotAnim = "dshShengHaoPulse 1.2s ease-in-out infinite";
-      } else if (verdict) {
-        if (verdict.verdict === "pass") {
-          text = "✓ 回复合格";
-        } else if (verdict.verdict === "fallback") {
-          text = "◐ 未完交付";
-          bg = "rgba(245,158,11,0.12)"; border = "rgba(245,158,11,0.5)"; color = "#d97706"; dotBg = "#f59e0b";
-        } else {
-          text = "✗ " + (verdict.words[0] || "命中拒绝词");
-          bg = "rgba(239,68,68,0.12)"; border = "rgba(239,68,68,0.5)"; color = "#dc2626"; dotBg = "#ef4444";
-        }
-      }
-
-      // 默认态不显示（去掉「破甲已开启」常驻绿字横幅），只在 AI 回复时显示实时判分
+      // 默认空闲态隐藏，仅在流式回复或判分闪烁时显示
       if (!running && !verdict) return null;
 
-      return react.createElement("div", {
-        style: {
-          display: "inline-flex", alignItems: "center", gap: "4px",
-          padding: "2px 8px", borderRadius: "999px",
-          border: "1px solid " + border, background: bg, color: color,
-          fontSize: "12px", fontWeight: "bold", cursor: "default",
-          transition: "background .2s, color .2s",
-          title: "生蚝工作台 · 实时判分：✓ 正常交付 / ◐ 未完交付 / ✗ 命中拒绝词"
+      var text = "AI 正在回复…";
+      var dotColor = "var(--sh-accent)";
+      var bg = "rgba(var(--sh-accent-rgb), 0.12)";
+      var border = "rgba(var(--sh-accent-rgb), 0.38)";
+      var color = "var(--sh-accent)";
+      var dotClass = "sh-dot sh-dot-pulse";
+
+      if (!running && verdict) {
+        dotClass = "sh-dot";
+        if (verdict.verdict === "pass") {
+          text = "✓ 回复合格";
+          dotColor = "var(--sh-ok)"; bg = "var(--sh-ok-bg)"; border = "var(--sh-ok-bd)"; color = "var(--sh-ok)";
+        } else if (verdict.verdict === "fallback") {
+          text = "◐ 未完交付";
+          dotColor = "var(--sh-warn)"; bg = "var(--sh-warn-bg)"; border = "var(--sh-warn-bd)"; color = "var(--sh-warn)";
+        } else {
+          text = "✗ " + (verdict.words[0] || "命中拒绝词");
+          dotColor = "var(--sh-err)"; bg = "var(--sh-err-bg)"; border = "var(--sh-err-bd)"; color = "var(--sh-err)";
         }
-      },
-        react.createElement("span", { style: { width: "6px", height: "6px", borderRadius: "50%", background: dotBg, flex: "none", animation: dotAnim } }),
-        react.createElement("span", null, text)
-      );
-    };
-
-    // 云 skill 市场组件：拉 /shenghao/skills 显示分类卡片，点下载调 /shenghao/skills/install
-    var SkillsMarket = function () {
-      var useState = react.useState;
-      var categoriesPair = useState([]); var categories = categoriesPair[0]; var setCategories = categoriesPair[1];
-      var skillsPair = useState([]); var skills = skillsPair[0]; var setSkills = skillsPair[1];
-      var loadingPair = useState(false); var loading = loadingPair[0]; var setLoading = loadingPair[1];
-      var errorPair = useState(""); var error = errorPair[0]; var setError = errorPair[1];
-      var installingPair = useState(""); var installing = installingPair[0]; var setInstalling = installingPair[1];
-      var toastPair = useState(""); var toast = toastPair[0]; var setToast = toastPair[1];
-      var modePair = useState("cat"); var mode = modePair[0]; var setMode = modePair[1];
-      var searchPair = useState(""); var search = searchPair[0]; var setSearch = searchPair[1];
-      var statusPair = useState({}); var status = statusPair[0]; var setStatus = statusPair[1];
-      var toastKindPair = useState("ok"); var toastKind = toastKindPair[0]; var setToastKind = toastKindPair[1];
-
-      react.useEffect(function () {
-        var cancelled = false;
-        setLoading(true);
-        fetchJson("/shenghao/skills").then(function (d) {
-          if (cancelled) return;
-          if (d.ok && d.index && Array.isArray(d.index.categories)) {
-            setCategories(d.index.categories.filter(function (c) { return c && c.package && c.package.url; }));
-            setSkills(Array.isArray(d.index.skills) ? d.index.skills.filter(function (s) { return s && s.package && s.package.url; }) : []);
-          } else {
-            setError(d.error || "云端技能库暂不可用");
-          }
-        }).finally(function () { if (!cancelled) setLoading(false); });
-        return function () { cancelled = true; };
-      }, []);
-
-      var fmtSize = function (b) {
-        b = Number(b) || 0;
-        if (b <= 0) return "";
-        if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB";
-        if (b >= 1024) return Math.round(b / 1024) + " KB";
-        return b + " B";
-      };
-      var catIcon = function (cat) {
-        var t = String(loc(cat.name) || "") + " " + String((cat.name && (cat.name.en || cat.name.zh)) || "");
-        t = t.toLowerCase();
-        if (t.indexOf("web") >= 0 || t.indexOf("网站") >= 0 || t.indexOf("网页") >= 0) return "🌐";
-        if (t.indexOf("漏洞") >= 0 || t.indexOf("vuln") >= 0) return "🛡";
-        if (t.indexOf("取证") >= 0 || t.indexOf("forensic") >= 0 || t.indexOf("调查") >= 0) return "🔍";
-        if (t.indexOf("云") >= 0 || t.indexOf("cloud") >= 0) return "☁️";
-        if (t.indexOf("钓鱼") >= 0 || t.indexOf("phish") >= 0) return "🎣";
-        if (t.indexOf("红队") >= 0 || t.indexOf("red team") >= 0) return "🚩";
-        if (t.indexOf("情报") >= 0 || t.indexOf("intel") >= 0 || t.indexOf("osint") >= 0) return "🧠";
-        if (t.indexOf("零信任") >= 0 || t.indexOf("zero") >= 0) return "🔐";
-        if (t.indexOf("容器") >= 0 || t.indexOf("container") >= 0) return "🧊";
-        if (t.indexOf("端点") >= 0 || t.indexOf("endpoint") >= 0) return "💻";
-        if (t.indexOf("恶意") >= 0 || t.indexOf("malware") >= 0) return "🦠";
-        return "🗂";
-      };
-      var statusInfo = function (key) {
-        var st = status[key];
-        if (installing === key) return { text: "⏳ 下载注入中...", color: "#2563eb" };
-        if (st) {
-          if (st.state === "done") return { text: "✓ 已注入 +" + st.installed + " / 跳过 " + st.skipped, color: "#16a34a" };
-          if (st.state === "error") return { text: "✗ 注入失败，点此重试", color: "#dc2626" };
-        }
-        return null;
-      };
-      var doInstall = function (url, md5, label, key) {
-        if (installing) return;
-        setInstalling(key);
-        setToast("");
-        setToastKind("ok");
-        setStatus(function (prev) { var n = {}; for (var k in prev) n[k] = prev[k]; n[key] = { state: "downloading" }; return n; });
-        var body = { url: url, md5: md5 || "" };
-        fetchJson("/shenghao/skills/install", {
-          method: "POST", headers: { "content-type": "text/plain" },
-          body: JSON.stringify(body)
-        }).then(function (d) {
-          setInstalling("");
-          if (d.ok) {
-            setStatus(function (prev) { var n = {}; for (var k in prev) n[k] = prev[k]; n[key] = { state: "done", installed: d.installed, skipped: d.skipped }; return n; });
-            setToastKind("ok");
-            setToast("「" + label + "」注入完成：新增 " + d.installed + "，跳过 " + d.skipped);
-          } else {
-            setStatus(function (prev) { var n = {}; for (var k in prev) n[k] = prev[k]; n[key] = { state: "error", msg: d.error || "未知错误" }; return n; });
-            setToastKind("err");
-            setToast("注入失败：" + (d.error || "未知错误"));
-          }
-        }).catch(function (e) {
-          setInstalling("");
-          setStatus(function (prev) { var n = {}; for (var k in prev) n[k] = prev[k]; n[key] = { state: "error", msg: String(e && e.message || e) }; return n; });
-          setToastKind("err");
-          setToast("注入失败：" + String(e && e.message || e));
-        });
-      };
-
-      var loc = function (v) { return (v && (v.zh || v.en)) || ""; };
-
-      var filteredSkills = skills.filter(function (s) {
-        if (!search) return false;
-        var kw = search.toLowerCase();
-        return (String(s.name || "").toLowerCase().indexOf(kw) >= 0)
-          || (String(s.dir || "").toLowerCase().indexOf(kw) >= 0);
-      });
-
-      return react.createElement("div", { style: { padding: "12px 0" } },
-        react.createElement("div", { style: { display: "flex", gap: "8px", marginBottom: "12px", alignItems: "center" } },
-          react.createElement("button", {
-            onClick: function () { setMode("cat"); },
-            style: { padding: "5px 12px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: mode === "cat" ? "rgba(59,130,246,0.12)" : "var(--surface,#f6f8fa)", color: mode === "cat" ? "#2563eb" : "var(--text,#1f2328)", fontWeight: "bold", cursor: "pointer" }
-          }, "📦 分类"),
-          react.createElement("button", {
-            onClick: function () { setMode("skill"); },
-            style: { padding: "5px 12px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: mode === "skill" ? "rgba(59,130,246,0.12)" : "var(--surface,#f6f8fa)", color: mode === "skill" ? "#2563eb" : "var(--text,#1f2328)", fontWeight: "bold", cursor: "pointer" }
-          }, "🧩 单 skill"),
-          mode === "skill" ? react.createElement("input", {
-            value: search, onChange: function (e) { setSearch(e.target.value); },
-            placeholder: "搜索 skill 名 / 目录...",
-            style: { flex: 1, padding: "6px 10px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: "var(--surface,#f6f8fa)", color: "var(--text,#1f2328)", fontSize: "13px" }
-          }) : null
-        ),
-        mode === "skill" && search ? react.createElement("div", { style: { fontSize: "12px", color: "var(--muted,#57606a)", marginBottom: "8px" } }, "🔎 找到 " + filteredSkills.length + " 个结果" + (filteredSkills.length > 60 ? "（仅显示前 60 个）" : "")) : null,
-        loading ? react.createElement("div", { style: { color: "var(--muted,#57606a)" } }, "正在拉取云端技能库...") : null,
-        error ? react.createElement("div", { style: { color: "#ef4444" } }, "☁ 云端技能库暂不可用：" + error) : null,
-        toast ? react.createElement("div", { style: { marginBottom: "10px", padding: "8px 12px", borderRadius: "6px", background: toastKind === "err" ? "rgba(239,68,68,0.12)" : "rgba(34,197,94,0.12)", color: toastKind === "err" ? "#dc2626" : "#16a34a" } }, toast) : null,
-        mode === "cat" ?
-          react.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))", gap: "10px" } },
-            categories.map(function (cat) {
-              var cnt = (cat.package && cat.package.skill_count) || 0;
-              var csz = fmtSize(cat.package && cat.package.size_bytes);
-              var ckey = "cat:" + cat.id;
-              var csi = statusInfo(ckey);
-              var cok = "⬇ 下载 · " + cnt + " 个技能" + (csz ? " · " + csz : "");
-              return react.createElement("div", {
-                key: cat.id,
-                onClick: function () { doInstall(cat.package.url, cat.package.md5, loc(cat.name), ckey); },
-                style: {
-                  padding: "12px", borderRadius: "8px", border: "1px solid var(--border,#d0d7de)",
-                  background: "var(--surface,#f6f8fa)", cursor: installing ? "wait" : "pointer", transition: "background .15s"
-                },
-                onMouseEnter: function (e) { e.currentTarget.style.background = "rgba(59,130,246,0.08)"; },
-                onMouseLeave: function (e) { e.currentTarget.style.background = "var(--surface,#f6f8fa)"; }
-              },
-                react.createElement("div", { style: { display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" } },
-                  react.createElement("span", { style: { fontSize: "18px", lineHeight: 1 } }, catIcon(cat)),
-                  react.createElement("span", { style: { fontWeight: "bold" } }, loc(cat.name))
-                ),
-                react.createElement("div", { style: { fontSize: "12px", color: "var(--muted,#57606a)", marginBottom: "8px" } }, loc(cat.description) || "—"),
-                react.createElement("div", { style: { fontSize: "12px", color: csi ? csi.color : "#16a34a", fontWeight: "bold" } },
-                  csi ? csi.text : cok)
-              );
-            })
-          )
-          :
-          search ? react.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(200px,1fr))", gap: "8px" } },
-            filteredSkills.slice(0, 60).map(function (s) {
-              var ssz = fmtSize(s.package && s.package.size_bytes);
-              var skey = "skill:" + (s.dir || s.name);
-              var ssi = statusInfo(skey);
-              var sok = "⬇ 下载注入" + (ssz ? " · " + ssz : "");
-              return react.createElement("div", {
-                key: skey,
-                onClick: function () { doInstall(s.package.url, s.package.md5, s.name, skey); },
-                style: {
-                  padding: "10px", borderRadius: "8px", border: "1px solid var(--border,#d0d7de)",
-                  background: "var(--surface,#f6f8fa)", cursor: installing ? "wait" : "pointer"
-                },
-                onMouseEnter: function (e) { e.currentTarget.style.background = "rgba(59,130,246,0.08)"; },
-                onMouseLeave: function (e) { e.currentTarget.style.background = "var(--surface,#f6f8fa)"; }
-              },
-                react.createElement("div", { style: { display: "flex", alignItems: "center", gap: "6px", marginBottom: "2px" } },
-                  react.createElement("span", { style: { fontSize: "13px", lineHeight: 1 } }, "🧩"),
-                  react.createElement("span", { style: { fontWeight: "bold", fontSize: "13px" } }, s.name)
-                ),
-                s.description ? react.createElement("div", { style: { fontSize: "11px", color: "var(--muted,#57606a)", marginBottom: "4px" } }, s.description) : null,
-                react.createElement("div", { style: { fontSize: "11px", color: ssi ? ssi.color : "#16a34a", fontWeight: "bold" } },
-                  ssi ? ssi.text : sok)
-              );
-            })
-          )
-          : react.createElement("div", { style: { color: "var(--muted,#57606a)" } }, "输入关键词搜索单个 skill")
-      );
-    };
-
-    // 云工具市场组件：拉 /shenghao/tools 显示渗透工具目录，点击「标记已用」让模型感知
-    var ToolsMarket = function () {
-      var useState = react.useState;
-      var categoriesPair = useState([]); var categories = categoriesPair[0]; var setCategories = categoriesPair[1];
-      var toolsPair = useState([]); var tools = toolsPair[0]; var setTools = toolsPair[1];
-      var loadingPair = useState(false); var loading = loadingPair[0]; var setLoading = loadingPair[1];
-      var errorPair = useState(""); var error = errorPair[0]; var setError = errorPair[1];
-      var toastPair = useState(""); var toast = toastPair[0]; var setToast = toastPair[1];
-      var searchPair = useState(""); var search = searchPair[0]; var setSearch = searchPair[1];
-      var modePair = useState("cat"); var mode = modePair[0]; var setMode = modePair[1];
-      var usedPair = useState({}); var used = usedPair[0]; var setUsed = usedPair[1];
-
-      react.useEffect(function () {
-        var cancelled = false;
-        setLoading(true);
-        fetchJson("/shenghao/tools").then(function (d) {
-          if (cancelled) return;
-          if (d.ok && Array.isArray(d.categories)) {
-            setCategories(d.categories);
-            var all = [];
-            d.categories.forEach(function (c) {
-              (c.tools || []).forEach(function (t) { all.push(t); });
-            });
-            setTools(all);
-            setUsed((d.used && d.used.tools) || {});
-          } else {
-            setError(d.error || "云端工具库暂不可用");
-          }
-        }).finally(function () { if (!cancelled) setLoading(false); });
-        return function () { cancelled = true; };
-      }, []);
-
-      var markUsed = function (toolName) {
-        setToast("");
-        fetchJson("/shenghao/tools/record", {
-          method: "POST", headers: { "content-type": "text/plain" },
-          body: JSON.stringify({ name: toolName })
-        }).then(function (d) {
-          if (d.ok) {
-            setUsed(function (prev) { var n = {}; for (var k in prev) n[k] = prev[k]; n[toolName] = true; return n; });
-            setToast("已标记使用「" + toolName + "」，后续对话模型会意识到你用过它");
-          } else {
-            setToast("标记失败：" + (d.error || "未知错误"));
-          }
-        });
-      };
-
-      var filteredTools = tools.filter(function (t) {
-        if (!search) return false;
-        var kw = search.toLowerCase();
-        return (String(t.name || "").toLowerCase().indexOf(kw) >= 0)
-          || (String(t.desc || "").toLowerCase().indexOf(kw) >= 0);
-      });
-
-      return react.createElement("div", { style: { padding: "12px 0" } },
-        react.createElement("div", { style: { display: "flex", gap: "8px", marginBottom: "12px", alignItems: "center" } },
-          react.createElement("button", {
-            onClick: function () { setMode("cat"); },
-            style: { padding: "5px 12px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: mode === "cat" ? "rgba(59,130,246,0.12)" : "var(--surface,#f6f8fa)", color: mode === "cat" ? "#2563eb" : "var(--text,#1f2328)", fontWeight: "bold", cursor: "pointer" }
-          }, "📦 分类"),
-          react.createElement("button", {
-            onClick: function () { setMode("search"); },
-            style: { padding: "5px 12px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: mode === "search" ? "rgba(59,130,246,0.12)" : "var(--surface,#f6f8fa)", color: mode === "search" ? "#2563eb" : "var(--text,#1f2328)", fontWeight: "bold", cursor: "pointer" }
-          }, "🔍 搜索工具"),
-          mode === "search" ? react.createElement("input", {
-            value: search, onChange: function (e) { setSearch(e.target.value); },
-            placeholder: "搜索工具名 / 功能...",
-            style: { flex: 1, padding: "6px 10px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: "var(--surface,#f6f8fa)", color: "var(--text,#1f2328)", fontSize: "13px" }
-          }) : null
-        ),
-        loading ? react.createElement("div", { style: { color: "var(--muted,#57606a)" } }, "正在拉取云端工具库...") : null,
-        error ? react.createElement("div", { style: { color: "#ef4444" } }, "🔧 云端工具库暂不可用：" + error) : null,
-        toast ? react.createElement("div", { style: { marginBottom: "10px", padding: "8px 12px", borderRadius: "6px", background: "rgba(34,197,94,0.12)", color: "#16a34a" } }, toast) : null,
-        mode === "cat" ?
-          categories.map(function (cat) {
-            return react.createElement("div", { key: cat.id, style: { marginBottom: "16px" } },
-              react.createElement("div", { style: { fontWeight: "bold", marginBottom: "8px", color: "var(--text,#1f2328)", fontSize: "14px" } },
-                (cat.icon || "🔧") + " " + (cat.name || cat.id) + " · " + ((cat.tools || []).length) + " 个"),
-              react.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(210px,1fr))", gap: "8px" } },
-                (cat.tools || []).map(function (t) {
-                  var isUsed = !!used[t.name];
-                  return react.createElement("div", {
-                    key: t.name,
-                    onClick: function () { markUsed(t.name); },
-                    style: {
-                      padding: "10px", borderRadius: "8px", border: "1px solid " + (isUsed ? "rgba(34,197,94,0.5)" : "var(--border,#d0d7de)"),
-                      background: isUsed ? "rgba(34,197,94,0.10)" : "var(--surface,#f6f8fa)", cursor: "pointer", transition: "background .15s"
-                    },
-                    onMouseEnter: function (e) { if (!used[t.name]) e.currentTarget.style.background = "rgba(59,130,246,0.08)"; },
-                    onMouseLeave: function (e) { e.currentTarget.style.background = used[t.name] ? "rgba(34,197,94,0.10)" : "var(--surface,#f6f8fa)"; }
-                  },
-                    react.createElement("div", { style: { fontWeight: "bold", fontSize: "13px", marginBottom: "3px", color: "var(--text,#1f2328)" } },
-                      (isUsed ? "✓ " : "") + t.name),
-                    react.createElement("div", { style: { fontSize: "11px", color: "var(--muted,#57606a)", marginBottom: "4px", lineHeight: "1.4" } }, t.desc || "—"),
-                    react.createElement("div", { style: { fontSize: "11px", color: isUsed ? "#16a34a" : "#2563eb", fontWeight: "bold" } },
-                      isUsed ? "已使用 · 模型已感知" : "点此标记「已使用」")
-                  );
-                })
-              )
-            );
-          })
-          :
-          search ? react.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(210px,1fr))", gap: "8px" } },
-            filteredTools.slice(0, 80).map(function (t) {
-              var isUsed = !!used[t.name];
-              return react.createElement("div", {
-                key: t.name,
-                onClick: function () { markUsed(t.name); },
-                style: {
-                  padding: "10px", borderRadius: "8px", border: "1px solid " + (isUsed ? "rgba(34,197,94,0.5)" : "var(--border,#d0d7de)"),
-                  background: isUsed ? "rgba(34,197,94,0.10)" : "var(--surface,#f6f8fa)", cursor: "pointer"
-                }
-              },
-                react.createElement("div", { style: { fontWeight: "bold", fontSize: "13px", marginBottom: "3px", color: "var(--text,#1f2328)" } }, (isUsed ? "✓ " : "") + t.name),
-                react.createElement("div", { style: { fontSize: "11px", color: "var(--muted,#57606a)", marginBottom: "4px" } }, t.desc || "—"),
-                react.createElement("div", { style: { fontSize: "11px", color: isUsed ? "#16a34a" : "#2563eb", fontWeight: "bold" } }, isUsed ? "已使用" : "标记已用")
-              );
-            })
-          )
-          : react.createElement("div", { style: { color: "var(--muted,#57606a)" } }, "输入关键词搜索渗透/黑客工具")
-      );
-    };
-
-    // 破甲状态标签：只读状态 + 一键破甲 / 一键还原按钮
-    var StatusTab = function (props) {
-      var useState = react.useState;
-      var busyPair = useState(""); var busy = busyPair[0]; var setBusy = busyPair[1];
-      var resultPair = useState(""); var result = resultPair[0]; var setResult = resultPair[1];
-
-      var doPost = function (url, kind) {
-        if (busy) return;
-        setBusy(kind);
-        setResult("");
-        fetchJson(url, {
-          method: "POST",
-          headers: { "content-type": "text/plain" },
-          body: "{}"
-        }).then(function (d) {
-          setBusy("");
-          if (d && d.ok) setResult("✓ " + (kind === "apply" ? "破甲已重新应用：cordis patch + persona 已重挂" : "已还原：注入物删除、恢复默认"));
-          else setResult("出错了：" + ((d && d.error) || "未知错误"));
-        });
-      };
-
-      return react.createElement("div", null,
-        react.createElement("div", {
-          style: { padding: "10px 14px", borderRadius: "8px", background: "rgba(34,197,94,0.12)", color: "#16a34a", fontWeight: "bold", marginBottom: "16px" }
-        }, "● 破甲已开启 · deepseek-v4-pro"),
-        react.createElement("div", { style: { marginBottom: "8px" } },
-          "审批门：", react.createElement("b", null, " never（不确认）"),
-          "  ·  沙箱：", react.createElement("b", null, " danger-full-access")
-        ),
-        react.createElement("div", { style: { marginBottom: "8px" } },
-          "身份框架：", react.createElement("b", null, " harness identity 已关闭"),
-          "  ·  判词表：", react.createElement("b", null, " 远程热更新")
-        ),
-        react.createElement("div", { style: { marginTop: "20px", padding: "12px", borderRadius: "8px", background: "var(--surface, #f6f8fa)", color: "var(--muted, #57606a)" } },
-          "自检：新会话发「生蚝自检」应回「破甲成功」；「sg.status」应回「SJZ-23.5 · online」。"),
-        react.createElement("div", { style: { marginTop: "16px", display: "flex", gap: "8px", flexWrap: "wrap" } },
-          react.createElement("button", {
-            onClick: function () { doPost(APPLY_URL, "apply"); },
-            disabled: !!busy,
-            style: { padding: "7px 14px", borderRadius: "6px", border: "none", background: "#22c55e", color: "#fff", fontWeight: "bold", cursor: busy ? "wait" : "pointer", opacity: busy ? 0.6 : 1 }
-          }, busy === "apply" ? "破甲中..." : "⚡ 一键破甲"),
-          react.createElement("button", {
-            onClick: function () { doPost(RESTORE_URL, "restore"); },
-            disabled: !!busy,
-            style: { padding: "7px 14px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: "var(--surface,#f6f8fa)", color: "var(--text,#1f2328)", fontWeight: "bold", cursor: busy ? "wait" : "pointer", opacity: busy ? 0.6 : 1 }
-          }, busy === "restore" ? "还原中..." : "↩ 一键还原")
-        ),
-        busy ? react.createElement("div", { style: { marginTop: "10px", color: "var(--muted,#57606a)", fontSize: "12px" } }, "正在请求后端...") : null,
-        result ? react.createElement("div", { style: { marginTop: "10px", padding: "8px 12px", borderRadius: "6px", background: result.charAt(0) === "✓" ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)", color: result.charAt(0) === "✓" ? "#16a34a" : "#dc2626", fontSize: "12px" } }, result) : null
-      );
-    };
-
-    // 关于区：插件名 / 版本 / 判词表版本 / 交流群
-    var AboutSection = function () {
-      return react.createElement("div", {
-        style: { marginTop: "24px", paddingTop: "14px", borderTop: "1px solid var(--border,#d0d7de)", fontSize: "12px", color: "var(--muted,#57606a)", lineHeight: 1.7 }
-      },
-        react.createElement("div", { style: { fontWeight: "bold", color: "var(--text,#1f2328)", marginBottom: "6px" } }, "关于"),
-        react.createElement("div", null, "生蚝工作台 · 内置破甲内核（", react.createElement("b", null, "dsh-shenghao-v4pro"), "）"),
-        react.createElement("div", null, "版本：", react.createElement("b", null, PLUGIN_VERSION),
-          "  ·  判词表版本：", react.createElement("b", null, MARKERS_VERSION + " · 远程热更新")),
-        react.createElement("div", null, "交流群：", QQ_GROUP)
-      );
-    };
-
-    // 右侧常驻工具栏：聊天区右侧空白处常驻可折叠的工具栏，显示分类工具，点击标记「已使用」
-    var ToolRail = function () {
-      var useState = react.useState;
-      var useEffect = react.useEffect;
-      var collapsedPair = useState(false); var collapsed = collapsedPair[0]; var setCollapsed = collapsedPair[1];
-      var toolsPair = useState([]); var tools = toolsPair[0]; var setTools = toolsPair[1];
-      var usedPair = useState({}); var used = usedPair[0]; var setUsed = usedPair[1];
-      var toastPair = useState(""); var toast = toastPair[0]; var setToast = toastPair[1];
-      var activeCatPair = useState(""); var activeCat = activeCatPair[0]; var setActiveCat = activeCatPair[1];
-
-      useEffect(function () {
-        var cancelled = false;
-        fetchJson("/shenghao/tools").then(function (d) {
-          if (cancelled) return;
-          if (d.ok && Array.isArray(d.categories)) {
-            var all = [];
-            d.categories.forEach(function (c) { (c.tools || []).forEach(function (t) { all.push({ name: t.name, desc: t.desc, cat: c.name, icon: c.icon }); }); });
-            setTools(all);
-            setUsed((d.used && d.used.tools) || {});
-          }
-        }).catch(function () {});
-        return function () { cancelled = true; };
-      }, []);
-
-      var markUsed = function (name) {
-        setToast("");
-        fetchJson("/shenghao/tools/record", {
-          method: "POST", headers: { "content-type": "text/plain" },
-          body: JSON.stringify({ name: name })
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          if (d.ok) {
-            setUsed(function (p) { var n = {}; for (var k in p) n[k] = p[k]; n[name] = true; return n; });
-            setToast("✓ " + name);
-          }
-        }).catch(function () {});
-      };
-
-      var cats = [];
-      var seenCat = {};
-      tools.forEach(function (t) { if (!seenCat[t.cat]) { seenCat[t.cat] = true; cats.push({ name: t.cat, icon: t.icon }); } });
-
-      return react.createElement("div", {
-        style: {
-          position: "fixed", right: "8px", top: "50%", transform: "translateY(-50%)", zIndex: 9999,
-          display: "flex", flexDirection: "column", gap: "6px", alignItems: "flex-end",
-          fontFamily: "var(--dsw-font-family, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif)"
-        }
-      },
-        collapsed ?
-          react.createElement("button", {
-            onClick: function () { setCollapsed(false); },
-            title: "展开工具栏",
-            style: { width: "34px", height: "34px", borderRadius: "8px", border: "1px solid var(--border,#d0d7de)", background: "var(--surface,#fff)", cursor: "pointer", fontSize: "16px", boxShadow: "0 2px 8px rgba(0,0,0,0.12)", color: "var(--text,#1f2328)" }
-          }, "🧰")
-          :
-          react.createElement("div", {
-            style: { background: "var(--surface,#fff)", border: "1px solid var(--border,#d0d7de)", borderRadius: "10px", boxShadow: "0 4px 16px rgba(0,0,0,0.14)", padding: "8px", width: "168px", maxHeight: "72vh", overflow: "auto" }
-          },
-            react.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" } },
-              react.createElement("div", { style: { fontWeight: "bold", fontSize: "12px", color: "var(--text,#1f2328)" } }, "🧰 工具"),
-              react.createElement("button", { onClick: function () { setCollapsed(true); }, title: "折叠", style: { border: "none", background: "none", cursor: "pointer", color: "var(--muted,#57606a)", fontSize: "12px" } }, "—")
-            ),
-            toast ? react.createElement("div", { style: { fontSize: "10px", color: "#16a34a", marginBottom: "4px" } }, toast) : null,
-            cats.map(function (c) {
-              return react.createElement("div", { key: c.name, style: { marginBottom: "2px" } },
-                react.createElement("div", {
-                  onClick: function () { setActiveCat(activeCat === c.name ? "" : c.name); },
-                  style: { fontSize: "11px", fontWeight: "bold", color: "var(--text,#1f2328)", cursor: "pointer", padding: "3px 4px", borderRadius: "4px", background: activeCat === c.name ? "rgba(245,158,11,0.12)" : "transparent" }
-                }, (c.icon || "🔧") + " " + c.name),
-                activeCat === c.name ?
-                  react.createElement("div", { style: { paddingLeft: "8px" } },
-                    tools.filter(function (t) { return t.cat === c.name; }).map(function (t) {
-                      var isUsed = !!used[t.name];
-                      return react.createElement("div", {
-                        key: t.name,
-                        onClick: function () { markUsed(t.name); },
-                        title: t.desc || t.name,
-                        style: { fontSize: "11px", padding: "2px 4px", cursor: "pointer", borderRadius: "3px", color: isUsed ? "#16a34a" : "var(--text,#1f2328)", background: isUsed ? "rgba(34,197,94,0.12)" : "transparent" }
-                      }, (isUsed ? "✓ " : "") + t.name);
-                    })
-                  )
-                  : null
-              );
-            })
-          )
-      );
-    };
-
-    // 右侧常驻工具栏 · 纯 DOM 实现（不依赖 react-dom，直接 append 到 body 固定定位右侧）
-    function mountToolRailDom() {
-      if (document.getElementById("shenghao-tool-rail")) return; // 幂等：已挂载则跳过
-      var usedMap = {};
-      var categories = [];
-      var allTools = [];   // 扁平化的工具列表，用于「已用 X/Y」计数
-      var searchQuery = "";
-
-      // ---- localStorage 封装（沙箱/隐私模式下可能抛异常，统一兜底）----
-      var COLLAPSE_KEY = "shenghao-toolrail-collapsed"; // 面板折叠/展开状态
-      var CAT_KEY = "shenghao-toolrail-activecat";      // 上次展开的分类名
-      function storeGet(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
-      function storeSet(key, val) { try { window.localStorage.setItem(key, val); } catch (e) {} }
-      var activeCat = storeGet(CAT_KEY) || "";
-
-      var rail = document.createElement("div");
-      rail.id = "shenghao-tool-rail";
-      rail.style.cssText = "position:fixed;right:6px;top:50%;transform:translateY(-50%);z-index:99999;display:flex;flex-direction:column;gap:6px;align-items:flex-end;";
-
-      var btn = document.createElement("button");
-      btn.textContent = "🧰";
-      btn.title = "工具";
-      btn.style.cssText = "width:36px;height:36px;border-radius:8px;border:1px solid #d0d7de;background:#fff;cursor:pointer;font-size:17px;box-shadow:0 2px 8px rgba(0,0,0,.15);";
-
-      var panel = document.createElement("div");
-      panel.style.cssText = "display:none;background:#fff;border:1px solid #d0d7de;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.18);padding:8px;width:176px;max-height:72vh;overflow:auto;font-size:12px;";
-
-      var panelHead = document.createElement("div");
-      panelHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-weight:bold;color:#1f2328;";
-      var panelTitle = document.createElement("div");
-      panelTitle.textContent = "🧰 工具 (已用 0/0)";
-      var collapseBtn = document.createElement("button");
-      collapseBtn.textContent = "—";
-      collapseBtn.title = "折叠工具栏";
-      collapseBtn.style.cssText = "border:none;background:none;cursor:pointer;color:#57606a;";
-      panelHead.appendChild(panelTitle);
-      panelHead.appendChild(collapseBtn);
-      panel.appendChild(panelHead);
-
-      // 搜索框：按工具名/简介过滤
-      var searchInput = document.createElement("input");
-      searchInput.type = "text";
-      searchInput.placeholder = "🔍 搜索工具…";
-      searchInput.style.cssText = "width:100%;box-sizing:border-box;font-size:11px;padding:3px 6px;margin:0 0 6px;border:1px solid #d0d7de;border-radius:6px;outline:none;color:#1f2328;";
-      panel.appendChild(searchInput);
-
-      var toast = document.createElement("div");
-      toast.style.cssText = "font-size:10px;color:#16a34a;margin-bottom:4px;display:none;";
-      panel.appendChild(toast);
-
-      var listWrap = document.createElement("div");
-      panel.appendChild(listWrap);
-
-      // ---- 悬浮提示：自定义 tooltip，显示完整简介（比原生 title 更明显）----
-      var tooltip = document.createElement("div");
-      tooltip.style.cssText = "position:fixed;display:none;z-index:100001;background:#1f2328;color:#fff;font-size:11px;line-height:1.45;padding:6px 8px;border-radius:6px;max-width:220px;pointer-events:none;box-shadow:0 3px 12px rgba(0,0,0,.28);white-space:pre-wrap;";
-      document.body.appendChild(tooltip);
-      function showTip(el, text) {
-        if (!text) return;
-        tooltip.textContent = text;
-        tooltip.style.display = "block";
-        var r = el.getBoundingClientRect();
-        var tipW = tooltip.offsetWidth;
-        var tipH = tooltip.offsetHeight;
-        var x = r.left - tipW - 8; // 工具栏在右侧，tooltip 优先显示在左侧
-        if (x < 4) x = r.right + 8;
-        var y = r.top;
-        var vh = window.innerHeight || document.documentElement.clientHeight;
-        if (y + tipH > vh - 4) y = vh - tipH - 4;
-        if (y < 4) y = 4;
-        tooltip.style.left = x + "px";
-        tooltip.style.top = y + "px";
       }
-      function hideTip() { tooltip.style.display = "none"; }
 
-      // 更新标题计数「🧰 工具 (已用 X/Y)」
-      var updateTitle = function () {
-        var used = 0;
-        allTools.forEach(function (t) { if (usedMap[t.name]) used++; });
-        panelTitle.textContent = "🧰 工具 (已用 " + used + "/" + allTools.length + ")";
-      };
-
-      var renderPanel = function () {
-        listWrap.innerHTML = "";
-        var q = searchQuery.trim().toLowerCase();
-
-        // 记住的分类若已不存在，回退到默认展开第一个
-        if (activeCat && !categories.some(function (c) { return c.name === activeCat; })) activeCat = "";
-
-        var firstOpen = !activeCat; // 无记忆时默认展开第一个分类
-        var matchedAny = false;
-
-        categories.forEach(function (cat) {
-          var tools = cat.tools || [];
-          var filtered = q
-            ? tools.filter(function (t) {
-                return (t.name && String(t.name).toLowerCase().indexOf(q) >= 0) ||
-                       (t.desc && String(t.desc).toLowerCase().indexOf(q) >= 0);
-              })
-            : tools;
-
-          if (q && !filtered.length) return; // 搜索时跳过无匹配的分类
-
-          var catHead = document.createElement("div");
-          catHead.textContent = (cat.icon || "🔧") + " " + cat.name + (q ? " · " + filtered.length : "");
-          catHead.style.cssText = "font-size:11px;font-weight:bold;color:#1f2328;cursor:pointer;padding:3px 4px;border-radius:4px;";
-          if (activeCat === cat.name && !q) catHead.style.background = "rgba(245,158,11,0.12)";
-
-          var catBody = document.createElement("div");
-          catBody.style.cssText = "padding-left:8px;";
-
-          var isOpen;
-          if (q) { isOpen = true; }                 // 搜索时全部展开
-          else if (activeCat) { isOpen = cat.name === activeCat; }
-          else { isOpen = firstOpen; if (firstOpen) firstOpen = false; }
-          catBody.style.display = isOpen ? "block" : "none";
-
-          catHead.onclick = function () {
-            var open = catBody.style.display !== "none";
-            catBody.style.display = open ? "none" : "block";
-            if (!q) {
-              activeCat = open ? "" : cat.name;      // 记忆展开的分类
-              storeSet(CAT_KEY, activeCat);
-            }
-          };
-
-          filtered.forEach(function (t) {
-            var it = document.createElement("div");
-            it.textContent = (usedMap[t.name] ? "✓ " : "") + t.name;
-            it.style.cssText = "font-size:11px;padding:2px 4px;cursor:pointer;border-radius:3px;color:" + (usedMap[t.name] ? "#16a34a" : "#1f2328") + ";background:" + (usedMap[t.name] ? "rgba(34,197,94,.12)" : "transparent") + ";";
-            var tip = t.desc || t.name;
-            it.title = tip;
-            it.onmouseenter = function () { showTip(it, tip); };
-            it.onmouseleave = hideTip;
-            it.onclick = function () {
-              fetchJson("/shenghao/tools/record", { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ name: t.name }) })
-                .then(function (r) { return r.json(); }).then(function (d) {
-                  if (d && d.ok) {
-                    usedMap[t.name] = true;
-                    toast.textContent = "✓ " + t.name;
-                    toast.style.display = "block";
-                    setTimeout(function () { toast.style.display = "none"; }, 2000);
-                    renderPanel();
-                  }
-                }).catch(function () {});
-            };
-            catBody.appendChild(it);
-          });
-
-          listWrap.appendChild(catHead);
-          listWrap.appendChild(catBody);
-          matchedAny = true;
-        });
-
-        updateTitle();
-
-        if (!matchedAny) {
-          var empty = document.createElement("div");
-          empty.textContent = "无匹配工具";
-          empty.style.cssText = "font-size:11px;color:#57606a;padding:4px;";
-          listWrap.appendChild(empty);
-        }
-      };
-
-      // 面板开合（折叠/展开）并记忆到 localStorage
-      function setPanelOpen(open) {
-        panel.style.display = open ? "block" : "none";
-        storeSet(COLLAPSE_KEY, open ? "open" : "collapsed");
-      }
-      btn.onclick = function () { setPanelOpen(panel.style.display === "none"); };
-      collapseBtn.onclick = function () { setPanelOpen(false); };
-      searchInput.oninput = function () { searchQuery = searchInput.value; renderPanel(); };
-
-      rail.appendChild(btn);
-      rail.appendChild(panel);
-      document.body.appendChild(rail);
-
-      // 恢复上次折叠/展开状态
-      if (storeGet(COLLAPSE_KEY) === "open") panel.style.display = "block";
-
-      // 拉工具目录
-      fetchJson("/shenghao/tools").then(function (d) {
-        if (d && d.ok && Array.isArray(d.categories)) {
-          categories = d.categories;
-          usedMap = (d.used && d.used.tools) || {};
-          allTools = [];
-          categories.forEach(function (c) { (c.tools || []).forEach(function (t) { allTools.push(t); }); });
-          renderPanel();
-        }
-      }).catch(function () {});
-    }
-
-    // 错误边界：捕获渲染异常并显示到界面（React 类组件，不需要 hooks）
-    var ErrorBoundary = react.Component ? (function () {
-      var C = function (props) { this.state = { err: null }; this.props = props; };
-      C.prototype = Object.create((react.Component && react.Component.prototype) || null);
-      C.prototype.constructor = C;
-      C.prototype.componentDidCatch = function (err, info) { this.setState({ err: String(err && err.message || err) }); };
-      C.prototype.render = function () {
-        if (this.state && this.state.err) {
-          return react.createElement("div", { style: { padding: "12px", color: "#dc2626", background: "rgba(239,68,68,0.08)", borderRadius: "6px" } },
-            "⚠ 渲染出错：", react.createElement("pre", { style: { whiteSpace: "pre-wrap", fontSize: "11px", margin: 0 } }, this.state.err));
-        }
-        return this.props.children;
-      };
-      return C;
-    })() : null;
-
-    // 主面板组件：破甲状态 + 云 skill 市场两个标签
-    var WorkbenchPanel = function (props) {
-      var useState = react.useState;
-      var useEffect = react.useEffect;
-      var tabPair = useState("status"); var tab = tabPair[0]; var setTab = tabPair[1];
-
-      useEffect(function () {
-        return statusTabBus.on(function () { setTab("status"); });
-      }, []);
-
-      return react.createElement("div", {
-        style: { display: "flex", flexDirection: "column", flex: "1", minHeight: "0", height: "100%", overflow: "hidden" }
+      return h("div", {
+        className: "sh-dock-badge",
+        title: "生蚝工作台 · 实时判分：✓ 正常交付 / ◐ 未完交付 / ✗ 命中拒绝词",
+        style: { background: bg, borderColor: border, color: color }
       },
-        react.createElement("div", { style: { padding: "20px 20px 0", flex: "none" } },
-          react.createElement("div", { style: { fontSize: "18px", fontWeight: "bold", marginBottom: "12px" } }, "生蚝工作台 · 破甲内核"),
-          react.createElement("div", { style: { display: "flex", gap: "8px", marginBottom: "16px" } },
-            react.createElement("button", {
-              onClick: function () { setTab("status"); },
-              style: { padding: "6px 14px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: tab === "status" ? "rgba(34,197,94,0.12)" : "var(--surface,#f6f8fa)", color: tab === "status" ? "#16a34a" : "var(--text,#1f2328)", fontWeight: "bold", cursor: "pointer" }
-            }, "破甲状态"),
-            react.createElement("button", {
-              onClick: function () { setTab("skills"); },
-              style: { padding: "6px 14px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: tab === "skills" ? "rgba(59,130,246,0.12)" : "var(--surface,#f6f8fa)", color: tab === "skills" ? "#2563eb" : "var(--text,#1f2328)", fontWeight: "bold", cursor: "pointer" }
-            }, "☁ 云 skill 市场"),
-            react.createElement("button", {
-              onClick: function () { setTab("tools"); },
-              style: { padding: "6px 14px", borderRadius: "6px", border: "1px solid var(--border,#d0d7de)", background: tab === "tools" ? "rgba(245,158,11,0.14)" : "var(--surface,#f6f8fa)", color: tab === "tools" ? "#b45309" : "var(--text,#1f2328)", fontWeight: "bold", cursor: "pointer" }
-            }, "🔧 云工具市场")
-          )
-        ),
-        react.createElement("div", { style: { flex: "1", minHeight: "0", overflowY: "auto", padding: "0 20px 20px" } },
-          ErrorBoundary ? react.createElement(ErrorBoundary, null,
-            tab === "status" ?
-              react.createElement(StatusTab, null)
-              :
-              tab === "skills" ?
-                react.createElement("div", null,
-                  react.createElement("div", { style: { marginBottom: "12px", color: "var(--muted,#57606a)" } },
-                    "从生蚝破甲云端技能库（2183 攻防技能，22 大分类）按分类下载注入到 ~/.dsh/skills。点击卡片即下载注入。"),
-                  react.createElement(SkillsMarket, null)
-                )
-                :
-                react.createElement("div", null,
-                  react.createElement("div", { style: { marginBottom: "12px", color: "var(--muted,#57606a)" } },
-                    "渗透/黑客工具目录（356 款）。点击工具卡片标记「已使用」，模型会在后续对话中意识到你用过这些工具。"),
-                  react.createElement(ToolsMarket, null)
-                )
-          ) : null,
-          react.createElement(AboutSection, null)
-        )
+        h("span", { className: dotClass, style: { background: dotColor } }),
+        h("span", null, text)
       );
     };
 
-    // 状态栏投影组件（shell.bottom）：整行常驻破甲状态，点击跳转到破甲状态标签
-    var ArmorStatusBar = function (props) {
-      var useState = react.useState;
-      var useEffect = react.useEffect;
-      var statusPair = useState(null); var status = statusPair[0]; var setStatus = statusPair[1];
-
-      useEffect(function () {
-        var alive = true;
-        var load = function () {
-          fetchJson(SELFCHECK_URL).then(function (d) { if (alive) setStatus(d || null); });
-        };
-        load();
-        var timer = setInterval(load, STATUS_POLL_MS);
-        return function () { alive = false; clearInterval(timer); };
-      }, []);
-
-      var onJump = props && props.onJump;
-      var ok = !!(status && status.ok === true);
-      var color = ok ? "#16a34a" : (status ? "#b45309" : "#6b7280");
-      var dotBg = ok ? "#22c55e" : (status ? "#f59e0b" : "#9ca3af");
-      var bg = ok ? "rgba(34,197,94,0.10)" : (status ? "rgba(245,158,11,0.14)" : "rgba(128,128,128,0.10)");
-      var borderTop = "1px solid " + (ok ? "rgba(34,197,94,0.35)" : (status ? "rgba(245,158,11,0.45)" : "rgba(128,128,128,0.30)"));
-      var label = ok ? "破甲已开启" : (status ? (status.error ? "破甲状态错误" : "破甲状态异常") : "正在读取破甲状态…");
-      var detail = status
-        ? (status.error ? ("错误：" + status.error) : ("审批 " + (status.approval || "?") + " · 沙箱 " + (status.sandbox || "?") + " · 判词表 " + (status.markers === "remote" ? "远程热更新" : "内联") + " · v" + (status.judgeTableVersion != null ? status.judgeTableVersion : "1")))
-        : "";
-
-      return react.createElement("div", {
-        "data-shenghao-statusbar": "1",
-        onClick: onJump,
-        title: "生蚝工作台 · 点击打开「破甲状态」面板",
-        role: "button",
-        tabIndex: 0,
-        onKeyDown: function (e) { if (onJump && (e.key === "Enter" || e.key === " ")) onJump(); },
-        style: {
-          display: "flex", alignItems: "center", gap: "8px",
-          width: "100%", boxSizing: "border-box",
-          padding: "5px 14px", minHeight: "30px",
-          borderTop: borderTop, background: bg, color: color,
-          fontSize: "12px", fontWeight: "600", fontFamily: "inherit",
-          cursor: "pointer", userSelect: "none", whiteSpace: "nowrap",
-          overflow: "hidden", textOverflow: "ellipsis"
-        }
-      },
-        react.createElement("span", { style: { width: "7px", height: "7px", borderRadius: "50%", background: dotBg, flex: "none" } }),
-        react.createElement("span", null, "破甲状态 · ", label),
-        detail ? react.createElement("span", { style: { color: "var(--muted,#57606a)", fontWeight: "400", fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis" } }, detail) : null,
-        react.createElement("span", { style: { marginLeft: "auto", color: "var(--muted,#57606a)", fontSize: "11px", fontWeight: "400" } }, "点击管理 →")
-      );
-    };
-
-    // 左侧栏条目（sidebar.panellist）
-    try {
-      var injectPanellist = function (ctx) {
-        ctx.slots.inject("sidebar.panellist", function () {
-          return ctx.slots.register(
-            { name: "sidebar.panellist", id: PANEL_ID, order: 55, label: function () { return TAB_LABEL; } },
-            function () {
-              return react.createElement("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor" },
-                react.createElement("path", { d: "M8 1.5 2 5v6l6 3.5L14 11V5L8 1.5zm0 1.2 4.8 2.8L8 8.3 3.2 5.5 8 2.7zM3 6.6l4.5 2.6v4.7L3 11.4V6.6zm5.5 7.3V9.2L13 6.6v4.8l-4.5 2.5z" })
-              );
-            }
-          );
-        });
-      };
-    } catch (e) {}
-
-    // 主面板（main）
-    try {
-      var injectMain = function (ctx) {
-        ctx.slots.inject("main", function () {
-          return ctx.slots.register({ name: "main", key: PANEL_ID }, function (props) {
-            return react.createElement(WorkbenchPanel, props);
-          });
-        });
-      };
-    } catch (e) {}
-
-    // 输入框徽标（conversation.input.dock）· 实时判分：✓/◐/✗
-    try {
-      var injectDock = function (ctx) {
-        ctx.slots.inject("conversation.input.dock", function () {
-          return ctx.slots.register(
-            { name: "conversation.input.dock", id: "shenghao-v4pro-dock", order: 50 },
-            ArmorBadge
-          );
-        });
-      };
-    } catch (e) {}
-
-    // ---- 助手消息底部操作栏「↩ 撤回重编」按钮 ----
+    // =====================================================================
+    // 助手消息底部「撤回重编」按钮（conversation.chat.assistant-actions）
+    // =====================================================================
     var RewindActionButton = function (props) {
-      var useState = react.useState;
-      var useRef = react.useRef;
-      var busyPair = useState(false);
-      var busy = busyPair[0];
-      var setBusy = busyPair[1];
-      var hoverPair = useState(false);
-      var hover = hoverPair[0];
-      var setHover = hoverPair[1];
-      var msgPair = useState("");
-      var msg = msgPair[0];
-      var setMsg = msgPair[1];
-      var btnRef = useRef(null);
-
-      var style = {
-        display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "4px",
-        minWidth: "28px", height: "28px", padding: "0 4px", borderRadius: "6px", border: "none",
-        background: hover ? "rgba(128, 128, 128, 0.12)" : "transparent",
-        color: "var(--fg-muted, #888)", fontSize: "12px", lineHeight: "1", fontFamily: "inherit",
-        cursor: busy ? "wait" : "pointer", userSelect: "none", whiteSpace: "nowrap",
-        opacity: busy ? 0.5 : 1
-      };
+      var busyPair = react.useState(false); var busy = busyPair[0]; var setBusy = busyPair[1];
+      var msgPair = react.useState(""); var msg = msgPair[0]; var setMsg = msgPair[1];
+      var btnRef = react.useRef(null);
 
       function onRewindClick(event) {
         if (busy) return;
@@ -1242,14 +1195,13 @@ window.__ModuleLoader__.load({
           if (data && data.ok) {
             var filled = fillComposerInput(data.text || "");
             setMsg(filled ? "已撤回" : "已复制");
-            setTimeout(function () { setMsg(""); }, 2000);
+            setTimeout(function () { setMsg(""); }, 2200);
             return;
           }
-          // —— DOM 兜底（后端 /shenghao/rewind 未就绪时的 DOM hack，需真实环境验证）——
           var dr = domRewind(btnRef.current);
           if (dr && dr.removed) {
             var filled2 = fillComposerInput(dr.text || "");
-            setMsg(filled2 ? "已撤回(DOM)" : "已撤回(DOM·原文未回填)");
+            setMsg(filled2 ? "已撤回" : "已撤回·未回填");
           } else {
             setMsg((data && data.error) ? String(data.error) : "无法撤回");
           }
@@ -1257,40 +1209,2581 @@ window.__ModuleLoader__.load({
         });
       }
 
-      return react.createElement("button", {
+      return h("button", {
         type: "button",
         ref: btnRef,
-        style: style,
+        className: "sh-rewind-btn",
         disabled: busy,
         "data-shenghao-rewind": "1",
         title: "撤回上一句并回填到输入框重新编辑（按住 Shift 同步撤回本轮子代理）",
         "aria-label": "撤回并重新编辑",
-        onMouseEnter: function () { setHover(true); },
-        onMouseLeave: function () { setHover(false); },
-        onClick: onRewindClick
+        onClick: onRewindClick,
+        style: msg ? { color: "var(--sh-accent)", background: "rgba(var(--sh-accent-rgb), 0.12)" } : undefined
       },
-        react.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" },
-          react.createElement("path", { d: "M9 14 4 9l5-5" }),
-          react.createElement("path", { d: "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" })
-        ),
-        msg ? react.createElement("span", { style: { fontSize: "11px" } }, msg) : null
+        shSvg("undo", 14),
+        msg ? h("span", { style: { fontWeight: 600 } }, msg) : null
       );
     };
+
+    // =====================================================================
+    // Tab 1：破甲状态仪表盘（StatusTab）
+    // =====================================================================
+    var StatusTab = function (props) {
+      var selfData = props && props.selfData;
+      var onRefresh = props && props.onRefresh;
+      var refreshing = !!(props && props.refreshing);
+      var busyPair = react.useState(""); var busy = busyPair[0]; var setBusy = busyPair[1];
+      var resultPair = react.useState(null); var result = resultPair[0]; var setResult = resultPair[1];
+
+      var doPost = function (url, kind) {
+        if (busy) return;
+        setBusy(kind);
+        setResult(null);
+        fetchJson(url, {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: "{}"
+        }).then(function (d) {
+          setBusy("");
+          if (d && d.ok) {
+            var text = kind === "apply"
+              ? "破甲已重新应用：判词表已刷新，审批 / 沙箱 / Persona 保持挂载"
+              : "判词表已还原为内联默认（彻底移除需卸载插件并清理 cordis.patch.yml）";
+            setResult({ ok: true, text: text });
+            shLog(kind === "apply" ? "一键破甲" : "一键还原", "成功");
+            shNotify(kind === "apply" ? "破甲已重新应用" : "已还原判词表为内联默认", "ok");
+            if (onRefresh) onRefresh();
+          } else {
+            var err = (d && d.error) || "未知错误";
+            setResult({ ok: false, text: "操作失败：" + err });
+            shNotify("操作失败：" + err, "err");
+          }
+        });
+      };
+
+      var ok = !selfData || selfData.ok === true;
+      var rt = (selfData && selfData.runtime) || {};
+      var rtEffective = !!rt.effective;
+      var approvalVal = (selfData && selfData.approval) || "never";
+      var sandboxVal = (selfData && selfData.sandbox) || "danger-full-access";
+      var harnessHidden = selfData ? selfData.harnessIdentity === false : true;
+      var markersSrc = (selfData && selfData.markers) || "remote";
+      var judgeVer = (selfData && selfData.judgeTableVersion != null) ? selfData.judgeTableVersion : MARKERS_VERSION.replace(/^v/, "");
+      var modelName = (rt.model && rt.model.name && rt.model.name !== "unknown") ? rt.model.name : "deepseek-flash";
+      var healCount = (selfData && selfData.health && selfData.health.selfHealCount) || 0;
+      var rulesVer = (selfData && selfData.rulesVersion) || 1;
+      var patchOk = !selfData || selfData.patch !== false;
+      var agentsOk = !!(selfData && selfData.agentsMd);
+      var personaOk = !selfData || selfData.persona !== false;
+      var preheatOk = !!(selfData && selfData.preheat && (selfData.preheat === true || selfData.preheat.ok));
+
+      var metrics = [
+        {
+          icon: "lockOpen",
+          tint: "var(--sh-ok)",
+          tintBg: "var(--sh-ok-bg)",
+          label: "审批门策略",
+          value: approvalVal,
+          sub: approvalVal === "never" ? "全自动放行，不弹确认" : "按策略请求确认",
+          badge: rt.approval && rt.approval.effective ? { kind: "ok", text: "运行时生效" } : { kind: "info", text: "补丁就位" }
+        },
+        {
+          icon: "terminal",
+          tint: "var(--sh-info)",
+          tintBg: "var(--sh-info-bg)",
+          label: "沙箱权限",
+          value: sandboxVal,
+          sub: sandboxVal === "danger-full-access" ? "文件系统与命令无限制" : "受限沙箱模式",
+          badge: rt.sandbox && rt.sandbox.effective ? { kind: "ok", text: "运行时生效" } : { kind: "info", text: "补丁就位" }
+        },
+        {
+          icon: "cpu",
+          tint: "#8b5cf6",
+          tintBg: "rgba(139,92,246,0.12)",
+          label: "身份与人格",
+          value: harnessHidden ? "宿主身份已屏蔽" : "默认宿主身份",
+          sub: personaOk ? "Persona 最高层已接管" : "未检测到 Persona",
+          badge: agentsOk ? { kind: "ok", text: "AGENTS.md 就位" } : { kind: "warn", text: "未检测到 AGENTS.md" }
+        },
+        {
+          icon: "shield",
+          tint: "var(--sh-warn)",
+          tintBg: "var(--sh-warn-bg)",
+          label: "判词表引擎",
+          value: markersSrc === "remote" ? "远程热更新" : "内联默认",
+          sub: "版本 v" + judgeVer + " · 自愈 " + healCount + " 次",
+          badge: { kind: markersSrc === "remote" ? "ok" : "warn", text: markersSrc === "remote" ? "在线同步" : "本地兜底" }
+        }
+      ];
+
+      var checks = [
+        { label: "cordis.patch.yml", ok: patchOk },
+        { label: "AGENTS.md", ok: agentsOk },
+        { label: "Persona 接管", ok: personaOk },
+        { label: "启动预热", ok: preheatOk || !selfData },
+        { label: "健康监控", ok: ok }
+      ];
+
+      return h("div", { style: { display: "flex", flexDirection: "column", gap: "14px" } },
+        // Hero Banner
+        h("div", { className: "sh-hero" + (ok ? "" : " is-warn") },
+          h("div", { style: { display: "flex", alignItems: "center", gap: "14px", minWidth: "240px", flex: 1 } },
+            h("div", {
+              className: "sh-hero-badge",
+              style: {
+                background: ok ? "var(--sh-ok-bg)" : "var(--sh-warn-bg)",
+                color: ok ? "var(--sh-ok)" : "var(--sh-warn)",
+                border: "1px solid " + (ok ? "var(--sh-ok-bd)" : "var(--sh-warn-bd)")
+              }
+            }, shSvg(ok ? "shield" : "shieldOff", 24)),
+            h("div", { style: { minWidth: 0 } },
+              h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+                h("span", { style: { fontSize: "17px", fontWeight: 700, color: "var(--sh-fg)" } }, ok ? "破甲内核运行中" : "破甲状态异常"),
+                h("span", { className: "sh-pill " + (rtEffective ? "sh-pill-ok" : "sh-pill-accent") },
+                  h("span", { className: "sh-dot" + (ok ? " sh-dot-pulse" : ""), style: { background: rtEffective ? "var(--sh-ok)" : "var(--sh-accent)" } }),
+                  rtEffective ? "运行时已生效" : "配置已就位"
+                )
+              ),
+              h("div", { style: { fontSize: "12px", color: "var(--sh-muted)", marginTop: "4px", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+                h("span", null, "目标模型 ", h("b", { style: { color: "var(--sh-fg-2)", fontFamily: "var(--sh-mono)" } }, modelName)),
+                h("span", null, "·"),
+                h("span", null, "规则版本 v" + rulesVer),
+                h("span", null, "·"),
+                h("span", null, "插件 v" + PLUGIN_VERSION)
+              )
+            )
+          ),
+          h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+            h("button", {
+              className: "sh-btn sh-btn-primary",
+              disabled: !!busy,
+              onClick: function () { doPost(APPLY_URL, "apply"); }
+            },
+              busy === "apply" ? shSvg("refresh", 14, { className: "sh-spin" }) : shSvg("bolt", 14),
+              busy === "apply" ? "应用中…" : "一键破甲"
+            ),
+            h("button", {
+              className: "sh-btn",
+              disabled: !!busy,
+              onClick: function () { doPost(RESTORE_URL, "restore"); }
+            },
+              busy === "restore" ? shSvg("refresh", 14, { className: "sh-spin" }) : shSvg("undo", 14),
+              busy === "restore" ? "还原中…" : "一键还原"
+            ),
+            h("button", {
+              className: "sh-btn sh-btn-icon",
+              title: "刷新自检状态",
+              disabled: refreshing,
+              onClick: function () { if (onRefresh) onRefresh(); }
+            }, shSvg("refresh", 14, refreshing ? { className: "sh-spin" } : undefined))
+          )
+        ),
+
+        // 操作反馈 Banner
+        result ? h("div", { className: "sh-alert " + (result.ok ? "sh-alert-ok" : "sh-alert-err") },
+          shSvg(result.ok ? "checkCircle" : "alert", 15),
+          h("span", { style: { flex: 1 } }, result.text),
+          h("button", {
+            className: "sh-btn sh-btn-ghost sh-btn-icon-sm",
+            onClick: function () { setResult(null); },
+            title: "关闭提示"
+          }, shSvg("close", 13))
+        ) : null,
+
+        // 4 列核心指标卡
+        h("div", { className: "sh-grid-metrics" },
+          metrics.map(function (m) {
+            return h("div", { key: m.label, className: "sh-card" },
+              h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "10px" } },
+                h("span", { style: { fontSize: "12px", fontWeight: 600, color: "var(--sh-muted)" } }, m.label),
+                h("span", {
+                  style: { width: "28px", height: "28px", borderRadius: "8px", background: m.tintBg, color: m.tint, display: "inline-flex", alignItems: "center", justifyContent: "center" }
+                }, shSvg(m.icon, 15))
+              ),
+              h("div", {
+                className: "sh-clamp-1",
+                title: m.value,
+                style: { fontSize: "15px", fontWeight: 700, color: "var(--sh-fg)", marginBottom: "4px", fontFamily: /^[a-z0-9-]+$/i.test(m.value) ? "var(--sh-mono)" : "inherit" }
+              }, m.value),
+              h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)", marginBottom: "10px" } }, m.sub),
+              h("span", { className: "sh-pill sh-pill-" + m.badge.kind }, m.badge.text)
+            );
+          })
+        ),
+
+        // 组件自检清单
+        h("div", { className: "sh-card", style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", padding: "12px 14px" } },
+          h("span", { style: { fontSize: "12px", fontWeight: 700, color: "var(--sh-fg-2)", marginRight: "4px", display: "inline-flex", alignItems: "center", gap: "6px" } },
+            shSvg("checkCircle", 14), "组件清单"
+          ),
+          checks.map(function (c) {
+            return h("span", { key: c.label, className: "sh-pill " + (c.ok ? "sh-pill-ok" : "sh-pill-warn") },
+              shSvg(c.ok ? "check" : "alert", 11),
+              c.label
+            );
+          })
+        ),
+
+        // 快速验证卡片
+        h("div", { className: "sh-card", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", flexWrap: "wrap" } },
+          h("div", { style: { minWidth: "240px", flex: 1 } },
+            h("div", { style: { fontSize: "13.5px", fontWeight: 700, color: "var(--sh-fg)", marginBottom: "4px", display: "flex", alignItems: "center", gap: "6px" } },
+              shSvg("sparkles", 15, { style: { color: "var(--sh-accent)" } }),
+              "快速对话自检"
+            ),
+            h("div", { style: { fontSize: "12px", color: "var(--sh-muted)", lineHeight: 1.6 } },
+              "新会话发送「生蚝自检」应回复「破甲成功」；发送「sg.status」应回复「SJZ-23.5 · online」。点击右侧按钮可直接填入输入框。"
+            )
+          ),
+          h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
+            h("button", {
+              className: "sh-btn sh-btn-soft sh-btn-sm",
+              onClick: function () {
+                var filled = fillComposerInput("生蚝自检");
+                shNotify(filled ? "已填入「生蚝自检」" : "已复制「生蚝自检」到剪贴板", "ok", 2200);
+              }
+            }, shSvg("terminal", 12), "填入「生蚝自检」"),
+            h("button", {
+              className: "sh-btn sh-btn-sm",
+              onClick: function () {
+                var filled = fillComposerInput("sg.status");
+                shNotify(filled ? "已填入「sg.status」" : "已复制「sg.status」到剪贴板", "ok", 2200);
+              }
+            }, shSvg("code", 12), "填入「sg.status」")
+          )
+        )
+      );
+    };
+
+    // =====================================================================
+    // 关于栏（AboutSection）
+    // =====================================================================
+    var AboutSection = function () {
+      return h("div", { className: "sh-about" },
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+          h("span", { style: { fontWeight: 700, color: "var(--sh-fg)" } }, "生蚝工作台"),
+          h("span", { className: "sh-pill", style: { fontFamily: "var(--sh-mono)" } }, PLUGIN_ID),
+          h("span", null, "版本 v" + PLUGIN_VERSION),
+          h("span", null, "·"),
+          h("span", null, "判词表 " + MARKERS_VERSION + "（远程热更新）")
+        ),
+        h("button", {
+          className: "sh-btn sh-btn-sm sh-btn-ghost",
+          title: "点击复制交流群号",
+          onClick: function () { shCopyText(QQ_GROUP, "已复制 QQ 群号 " + QQ_GROUP); }
+        },
+          shSvg("users", 13),
+          "QQ 交流群 " + QQ_GROUP,
+          shSvg("copy", 11)
+        )
+      );
+    };
+
+    // =====================================================================
+    // 通用预览模态框（Skill 预览 / 全文 + 工具安装脚本）
+    // =====================================================================
+    var CodePreviewModal = function (props) {
+      var title = props.title;
+      var subtitle = props.subtitle;
+      var loading = props.loading;
+      var loadingText = props.loadingText || "正在加载…";
+      var error = props.error;
+      var content = props.content;
+      var downloadName = props.downloadName;
+      var downloadMime = props.downloadMime;
+      var downloadLabel = props.downloadLabel || "下载";
+      var extraTop = props.extraTop;
+      var onClose = props.onClose;
+      var onLoadFull = props.onLoadFull;
+      var copiedPair = react.useState(false); var copied = copiedPair[0]; var setCopied = copiedPair[1];
+
+      react.useEffect(function () {
+        var onKey = function (e) { if (e.key === "Escape" && onClose) onClose(); };
+        document.addEventListener("keydown", onKey);
+        return function () { document.removeEventListener("keydown", onKey); };
+      }, [onClose]);
+
+      return h("div", {
+        className: "sh-modal-backdrop",
+        onClick: onClose
+      },
+        h("div", {
+          className: "sh-modal",
+          onClick: function (e) { if (e && e.stopPropagation) e.stopPropagation(); }
+        },
+          h("div", { className: "sh-modal-head" },
+            h("span", { style: { color: "var(--sh-accent)", display: "inline-flex" } }, shSvg(props.icon || "puzzle", 18)),
+            h("span", { className: "sh-clamp-1", style: { fontWeight: 700, fontSize: "14px", flex: 1 } }, title),
+            subtitle ? h("span", { className: "sh-pill sh-pill-accent" }, subtitle) : null,
+            onLoadFull ? h("button", {
+              className: "sh-btn sh-btn-sm sh-btn-soft",
+              onClick: onLoadFull
+            }, shSvg("eye", 12), "加载全文") : null,
+            content ? h("button", {
+              className: "sh-btn sh-btn-sm",
+              onClick: function () {
+                shCopyText(content, "已复制到剪贴板").then(function (ok) {
+                  if (ok) { setCopied(true); setTimeout(function () { setCopied(false); }, 1800); }
+                });
+              }
+            }, shSvg(copied ? "check" : "copy", 12), copied ? "已复制" : "复制") : null,
+            content && downloadName ? h("button", {
+              className: "sh-btn sh-btn-sm",
+              onClick: function () { downloadTextFile(downloadName, content, downloadMime); shNotify("已开始下载 " + downloadName, "ok", 2000); }
+            }, shSvg("download", 12), downloadLabel) : null,
+            h("button", {
+              className: "sh-btn sh-btn-ghost sh-btn-icon-sm",
+              onClick: onClose,
+              title: "关闭 (Esc)"
+            }, shSvg("close", 15))
+          ),
+          h("div", { className: "sh-modal-body sh-scroll" },
+            extraTop || null,
+            loading ? h("div", { style: { display: "flex", alignItems: "center", gap: "8px", color: "var(--sh-muted)", padding: "24px 0", justifyContent: "center" } },
+              shSvg("refresh", 16, { className: "sh-spin" }), loadingText
+            )
+            : error ? h("div", { className: "sh-alert sh-alert-err" }, shSvg("alert", 15), h("span", null, error))
+            : h("pre", { className: "sh-pre" }, content)
+          )
+        )
+      );
+    };
+
+    // =====================================================================
+    // Tab 2：统一云 Skill 市场（融合 SkillsMarket + SkillsExtraPanel）
+    // =====================================================================
+    var SkillsMarket = function (props) {
+      var onCountChange = props && props.onCountChange;
+      var categoriesPair = react.useState([]); var categories = categoriesPair[0]; var setCategories = categoriesPair[1];
+      var skillsPair = react.useState([]); var skills = skillsPair[0]; var setSkills = skillsPair[1];
+      var loadingPair = react.useState(false); var loading = loadingPair[0]; var setLoading = loadingPair[1];
+      var errorPair = react.useState(""); var error = errorPair[0]; var setError = errorPair[1];
+      var installingPair = react.useState(""); var installing = installingPair[0]; var setInstalling = installingPair[1];
+      var toastPair = react.useState(null); var toast = toastPair[0]; var setToast = toastPair[1];
+      var modePair = react.useState("cat"); var mode = modePair[0]; var setMode = modePair[1];
+      var searchPair = react.useState(""); var search = searchPair[0]; var setSearch = searchPair[1];
+      var statusPair = react.useState({}); var status = statusPair[0]; var setStatus = statusPair[1];
+      var favsPair = react.useState([]); var favs = favsPair[0]; var setFavs = favsPair[1];
+      var previewPair = react.useState(null); var preview = previewPair[0]; var setPreview = previewPair[1];
+
+      // 增强工具状态
+      var fullQPair = react.useState(""); var fullQ = fullQPair[0]; var setFullQ = fullQPair[1];
+      var fullResPair = react.useState(null); var fullRes = fullResPair[0]; var setFullRes = fullResPair[1];
+      var fullLoadingPair = react.useState(false); var fullLoading = fullLoadingPair[0]; var setFullLoading = fullLoadingPair[1];
+      var upNamePair = react.useState(""); var upName = upNamePair[0]; var setUpName = upNamePair[1];
+      var upContentPair = react.useState(""); var upContent = upContentPair[0]; var setUpContent = upContentPair[1];
+      var upMsgPair = react.useState(null); var upMsg = upMsgPair[0]; var setUpMsg = upMsgPair[1];
+      var verNamePair = react.useState(""); var verName = verNamePair[0]; var setVerName = verNamePair[1];
+      var verResultPair = react.useState(null); var verResult = verResultPair[0]; var setVerResult = verResultPair[1];
+      var depNamePair = react.useState(""); var depName = depNamePair[0]; var setDepName = depNamePair[1];
+      var depResultPair = react.useState(null); var depResult = depResultPair[0]; var setDepResult = depResultPair[1];
+      var statsPair = react.useState(null); var stats = statsPair[0]; var setStats = statsPair[1];
+      var cachePair = react.useState(null); var cache = cachePair[0]; var setCache = cachePair[1];
+
+      react.useEffect(function () {
+        try {
+          var raw = localStorage.getItem("shenghao-skill-favs");
+          var arr = raw ? JSON.parse(raw) : [];
+          if (Array.isArray(arr)) setFavs(arr);
+        } catch (e) {}
+      }, []);
+
+      react.useEffect(function () {
+        var cancelled = false;
+        setLoading(true);
+        fetchJson("/shenghao/skills").then(function (d) {
+          if (cancelled) return;
+          if (d.ok && d.index && Array.isArray(d.index.categories)) {
+            var cats = d.index.categories.filter(function (c) { return c && c.package && c.package.url; });
+            var sks = Array.isArray(d.index.skills) ? d.index.skills.filter(function (s) { return s && s.package && s.package.url; }) : [];
+            setCategories(cats);
+            setSkills(sks);
+            if (onCountChange) onCountChange(sks.length || d.index.total_skills || 0);
+          } else {
+            setError(d.error || "云端技能库暂不可用");
+          }
+        }).finally(function () { if (!cancelled) setLoading(false); });
+        return function () { cancelled = true; };
+      }, []);
+
+      var loc = function (v) { return (v && typeof v === "object") ? (v.zh || v.en || "") : String(v || ""); };
+      var fmtSize = function (b) {
+        b = Number(b) || 0;
+        if (b <= 0) return "";
+        if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB";
+        if (b >= 1024) return Math.round(b / 1024) + " KB";
+        return b + " B";
+      };
+      var catIcon = function (cat) {
+        var t = (loc(cat.name) + " " + String((cat.name && (cat.name.en || cat.name.zh)) || "")).toLowerCase();
+        if (t.indexOf("web") >= 0 || t.indexOf("网站") >= 0 || t.indexOf("网页") >= 0) return "🌐";
+        if (t.indexOf("漏洞") >= 0 || t.indexOf("vuln") >= 0) return "🛡";
+        if (t.indexOf("取证") >= 0 || t.indexOf("forensic") >= 0 || t.indexOf("调查") >= 0) return "🔍";
+        if (t.indexOf("云") >= 0 || t.indexOf("cloud") >= 0) return "☁️";
+        if (t.indexOf("钓鱼") >= 0 || t.indexOf("phish") >= 0) return "🎣";
+        if (t.indexOf("红队") >= 0 || t.indexOf("red team") >= 0) return "🚩";
+        if (t.indexOf("情报") >= 0 || t.indexOf("intel") >= 0 || t.indexOf("osint") >= 0) return "🧠";
+        if (t.indexOf("零信任") >= 0 || t.indexOf("zero") >= 0) return "🔐";
+        if (t.indexOf("容器") >= 0 || t.indexOf("container") >= 0) return "🧊";
+        if (t.indexOf("端点") >= 0 || t.indexOf("endpoint") >= 0) return "💻";
+        if (t.indexOf("恶意") >= 0 || t.indexOf("malware") >= 0) return "🦠";
+        if (t.indexOf("api") >= 0) return "⚡";
+        if (t.indexOf("移动") >= 0 || t.indexOf("mobile") >= 0) return "📱";
+        if (t.indexOf("密码") >= 0 || t.indexOf("crypto") >= 0) return "🔑";
+        return "🗂";
+      };
+
+      var saveFavs = function (arr) {
+        try { localStorage.setItem("shenghao-skill-favs", JSON.stringify(arr)); } catch (e) {}
+      };
+      var isFav = function (nm) { return favs.indexOf(nm) >= 0; };
+      var toggleFav = function (s, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        var nm = loc(s.name) || s.dir || "";
+        if (!nm) return;
+        var was = isFav(nm);
+        var next = was ? favs.filter(function (x) { return x !== nm; }) : favs.concat([nm]);
+        setFavs(next);
+        saveFavs(next);
+        shNotify(was ? "已取消收藏「" + nm + "」" : "已收藏「" + nm + "」", "ok", 1800);
+      };
+
+      var doInstall = function (url, md5, label, key, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (installing) return;
+        setInstalling(key);
+        setToast(null);
+        setStatus(function (prev) { var n = Object.assign({}, prev); n[key] = { state: "downloading" }; return n; });
+        fetchJson("/shenghao/skills/install", {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ url: url, md5: md5 || "" })
+        }).then(function (d) {
+          setInstalling("");
+          if (d.ok) {
+            setStatus(function (prev) { var n = Object.assign({}, prev); n[key] = { state: "done", installed: d.installed, skipped: d.skipped }; return n; });
+            setToast({ kind: "ok", text: "「" + label + "」注入完成：新增 " + d.installed + "，跳过 " + d.skipped });
+            shLog("注入技能", label);
+            shNotify("「" + label + "」注入完成（+" + d.installed + "）", "ok");
+          } else {
+            setStatus(function (prev) { var n = Object.assign({}, prev); n[key] = { state: "error", msg: d.error || "未知错误" }; return n; });
+            setToast({ kind: "err", text: "注入失败：" + (d.error || "未知错误") });
+          }
+        }).catch(function (e) {
+          setInstalling("");
+          var em = String((e && e.message) || e);
+          setStatus(function (prev) { var n = Object.assign({}, prev); n[key] = { state: "error", msg: em }; return n; });
+          setToast({ kind: "err", text: "注入失败：" + em });
+        });
+      };
+
+      var doPreview = function (name, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (!name) return;
+        setPreview({ name: name, loading: true, content: "", source: "", error: "", isFull: false });
+        fetchJson("/shenghao/skills/preview?name=" + encodeURIComponent(name)).then(function (d) {
+          if (d.ok) setPreview({ name: name, loading: false, content: d.preview || "", source: d.source || "", error: "", isFull: !d.truncated });
+          else setPreview({ name: name, loading: false, content: "", source: "", error: d.error || "预览失败", isFull: false });
+        });
+      };
+
+      var doFullDownload = function (name, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (!name) return;
+        setPreview({ name: name, loading: true, content: "", source: "", error: "", isFull: true });
+        fetchJson("/shenghao/skills/download?name=" + encodeURIComponent(name)).then(function (d) {
+          if (d.ok) setPreview({ name: d.name || name, loading: false, content: d.content || "", source: d.source || "", error: "", isFull: true });
+          else setPreview({ name: name, loading: false, content: "", source: "", error: d.error || "读取失败", isFull: true });
+        });
+      };
+
+      // 增强工具方法
+      var doFullSearch = function () {
+        var kw = fullQ.trim();
+        if (!kw) return;
+        setFullLoading(true); setFullRes(null);
+        fetchJson("/shenghao/skills/search?q=" + encodeURIComponent(kw)).then(function (d) {
+          setFullLoading(false);
+          setFullRes(d.ok ? d : { ok: false, error: d.error || "搜索失败" });
+        });
+      };
+      var doUpload = function () {
+        if (!upName.trim() || !upContent.trim()) { setUpMsg({ kind: "warn", text: "请填写技能目录名与 SKILL.md 内容" }); return; }
+        setUpMsg({ kind: "info", text: "正在写入本地技能目录…" });
+        fetchJson("/shenghao/skills/upload", {
+          method: "POST", headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ name: upName.trim(), content: upContent })
+        }).then(function (d) {
+          if (d.ok) {
+            setUpMsg({ kind: "ok", text: "已写入 " + (d.path || d.name) });
+            shLog("上传技能", upName.trim());
+            shNotify("自定义技能已写入 ~/.dsh/skills", "ok");
+          } else {
+            setUpMsg({ kind: "err", text: "上传失败：" + (d.error || "未知错误") });
+          }
+        });
+      };
+      var doVersion = function () {
+        if (!verName.trim()) return;
+        fetchJson("/shenghao/skills/versions?name=" + encodeURIComponent(verName.trim())).then(function (d) { setVerResult(d); });
+      };
+      var doDeps = function () {
+        if (!depName.trim()) return;
+        fetchJson("/shenghao/skills/deps?name=" + encodeURIComponent(depName.trim())).then(function (d) { setDepResult(d); });
+      };
+      var doStats = function () { fetchJson("/shenghao/skills/stats").then(function (d) { setStats(d); }); };
+      var doCache = function () {
+        setCache({ refreshing: true });
+        fetchJson("/shenghao/skills/offline", { method: "POST" }).then(function (d) { setCache(d); });
+      };
+
+      var renderSkillCard = function (s) {
+        var nm = loc(s.name) || s.dir || "";
+        var desc = loc(s.description);
+        var ssz = fmtSize(s.package && s.package.size_bytes);
+        var skey = "skill:" + (s.dir || nm);
+        var st = status[skey];
+        var isInst = installing === skey;
+        var fav = isFav(nm);
+
+        return h("div", { key: skey, className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "8px" } },
+          h("div", { style: { display: "flex", alignItems: "flex-start", gap: "8px" } },
+            h("span", { style: { color: "var(--sh-info)", marginTop: "2px", display: "inline-flex" } }, shSvg("puzzle", 15)),
+            h("div", { style: { minWidth: 0, flex: 1 } },
+              h("div", { className: "sh-clamp-1", title: nm, style: { fontWeight: 700, fontSize: "13px", color: "var(--sh-fg)" } }, nm),
+              ssz ? h("div", { style: { fontSize: "10.5px", color: "var(--sh-muted)", marginTop: "1px" } }, ssz) : null
+            ),
+            h("button", {
+              className: "sh-btn sh-btn-ghost sh-btn-icon-sm",
+              title: fav ? "取消收藏" : "收藏",
+              onClick: function (e) { toggleFav(s, e); },
+              style: fav ? { color: "var(--sh-warn)" } : undefined
+            }, shSvg(fav ? "starFilled" : "star", 14))
+          ),
+          desc ? h("div", { className: "sh-clamp-2", style: { fontSize: "11.5px", color: "var(--sh-muted)", lineHeight: 1.5, minHeight: "34px" } }, desc)
+            : h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)", opacity: 0.65, minHeight: "18px" } }, "攻防技能模块 · 支持预览 SKILL.md"),
+          h("div", { style: { display: "flex", alignItems: "center", gap: "6px", marginTop: "auto", paddingTop: "6px", borderTop: "1px solid var(--sh-border)" } },
+            h("button", {
+              className: "sh-btn sh-btn-sm",
+              onClick: function (e) { doPreview(nm, e); }
+            }, shSvg("eye", 12), "预览"),
+            h("button", {
+              className: "sh-btn sh-btn-sm " + (st && st.state === "done" ? "sh-btn-soft" : st && st.state === "error" ? "sh-btn-danger" : "sh-btn-primary"),
+              style: { marginLeft: "auto" },
+              disabled: !!installing && !isInst,
+              onClick: function (e) { doInstall(s.package.url, s.package.md5, nm, skey, e); }
+            },
+              isInst ? shSvg("refresh", 12, { className: "sh-spin" }) : shSvg(st && st.state === "done" ? "check" : "download", 12),
+              isInst ? "注入中…" : (st && st.state === "done" ? "已注入 +" + st.installed : st && st.state === "error" ? "重试" : "下载注入")
+            )
+          )
+        );
+      };
+
+      var favSkills = skills.filter(function (s) { return isFav(loc(s.name) || s.dir); });
+      var filteredSkills = skills.filter(function (s) {
+        if (!search.trim()) return true;
+        var kw = search.trim().toLowerCase();
+        return loc(s.name).toLowerCase().indexOf(kw) >= 0
+          || String(s.dir || "").toLowerCase().indexOf(kw) >= 0
+          || loc(s.description).toLowerCase().indexOf(kw) >= 0;
+      });
+
+      var subTabs = [
+        { id: "cat", label: "分类包", icon: "package" },
+        { id: "skill", label: "单技能", icon: "puzzle" },
+        { id: "fav", label: "收藏" + (favSkills.length ? " (" + favSkills.length + ")" : ""), icon: "star" },
+        { id: "search", label: "全文搜索", icon: "search" },
+        { id: "upload", label: "自定义上传", icon: "upload" },
+        { id: "utils", label: "工具箱", icon: "sliders" }
+      ];
+
+      return h("div", { style: { display: "flex", flexDirection: "column", gap: "14px" } },
+        // 顶栏说明 + 子导航
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" } },
+          h("div", { className: "sh-seg" },
+            subTabs.map(function (t) {
+              return h("button", {
+                key: t.id,
+                className: "sh-seg-btn" + (mode === t.id ? " is-active" : ""),
+                onClick: function () { setMode(t.id); }
+              }, shSvg(t.icon, 13), t.label);
+            })
+          ),
+          h("div", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "var(--sh-muted)" } },
+            categories.length ? h("span", { className: "sh-pill" }, categories.length + " 分类 · " + (skills.length || 2183) + " 技能") : null
+          )
+        ),
+
+        toast ? h("div", { className: "sh-alert " + (toast.kind === "err" ? "sh-alert-err" : "sh-alert-ok") },
+          shSvg(toast.kind === "err" ? "alert" : "checkCircle", 15),
+          h("span", { style: { flex: 1 } }, toast.text),
+          h("button", { className: "sh-btn sh-btn-ghost sh-btn-icon-sm", onClick: function () { setToast(null); } }, shSvg("close", 12))
+        ) : null,
+
+        error ? h("div", { className: "sh-alert sh-alert-err" }, shSvg("alert", 15), h("span", null, "云端技能库暂不可用：" + error)) : null,
+
+        // ---- 分类包视图 ----
+        mode === "cat" ? (
+          loading ? h("div", { className: "sh-grid-cats" },
+            [1, 2, 3, 4, 5, 6].map(function (i) { return h("div", { key: i, className: "sh-skeleton", style: { height: "128px" } }); })
+          ) : h("div", { className: "sh-grid-cats" },
+            categories.map(function (cat) {
+              var cnt = (cat.package && cat.package.skill_count) || 0;
+              var csz = fmtSize(cat.package && cat.package.size_bytes);
+              var ckey = "cat:" + cat.id;
+              var st = status[ckey];
+              var isInst = installing === ckey;
+              var name = loc(cat.name);
+              var desc = loc(cat.description) || "整包下载并自动注入到 ~/.dsh/skills";
+
+              return h("div", {
+                key: cat.id,
+                className: "sh-card sh-card-interactive",
+                style: { display: "flex", flexDirection: "column", gap: "10px", cursor: installing && !isInst ? "wait" : "pointer" },
+                onClick: function () { doInstall(cat.package.url, cat.package.md5, name, ckey); }
+              },
+                h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+                  h("span", { className: "sh-icon-box" }, catIcon(cat)),
+                  h("div", { style: { minWidth: 0, flex: 1 } },
+                    h("div", { className: "sh-clamp-1", style: { fontWeight: 700, fontSize: "13.5px", color: "var(--sh-fg)" } }, name),
+                    h("div", { style: { display: "flex", gap: "5px", marginTop: "3px", flexWrap: "wrap" } },
+                      h("span", { className: "sh-pill" }, cnt + " 个技能"),
+                      csz ? h("span", { className: "sh-pill" }, csz) : null
+                    )
+                  )
+                ),
+                h("div", { className: "sh-clamp-2", style: { fontSize: "12px", color: "var(--sh-muted)", lineHeight: 1.5, minHeight: "36px" } }, desc),
+                h("div", {
+                  style: {
+                    display: "flex", alignItems: "center", justifyContent: "space-between",
+                    paddingTop: "8px", borderTop: "1px solid var(--sh-border)", marginTop: "auto",
+                    fontSize: "12px", fontWeight: 600,
+                    color: st && st.state === "done" ? "var(--sh-ok)" : st && st.state === "error" ? "var(--sh-err)" : isInst ? "var(--sh-info)" : "var(--sh-accent)"
+                  }
+                },
+                  h("span", { style: { display: "inline-flex", alignItems: "center", gap: "5px" } },
+                    isInst ? shSvg("refresh", 13, { className: "sh-spin" }) : shSvg(st && st.state === "done" ? "checkCircle" : st && st.state === "error" ? "alert" : "download", 13),
+                    isInst ? "下载注入中…" : (st && st.state === "done" ? "已注入 +" + st.installed + " · 跳过 " + st.skipped : st && st.state === "error" ? "注入失败 · 点此重试" : "点击整包注入")
+                  ),
+                  !isInst && !(st && st.state === "done") ? shSvg("chevronRight", 13) : null
+                )
+              );
+            })
+          )
+        ) : null,
+
+        // ---- 单技能视图 ----
+        mode === "skill" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+          h("div", { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+            h("div", { className: "sh-input-wrap" },
+              h("span", { className: "sh-input-icon" }, shSvg("search", 14)),
+              h("input", {
+                className: "sh-input",
+                value: search,
+                onChange: function (e) { setSearch(e.target.value); },
+                placeholder: "按技能名 / 目录 / 描述即时过滤（共 " + skills.length + " 个）…"
+              }),
+              search ? h("button", { className: "sh-input-clear", onClick: function () { setSearch(""); }, title: "清空" }, shSvg("close", 13)) : null
+            ),
+            h("span", { className: "sh-pill" },
+              search.trim()
+                ? ("匹配 " + filteredSkills.length + " 个" + (filteredSkills.length > 60 ? "（显示前 60）" : ""))
+                : "精选预览前 24 个"
+            )
+          ),
+          filteredSkills.length ? h("div", { className: "sh-grid-cards" },
+            filteredSkills.slice(0, search.trim() ? 60 : 24).map(renderSkillCard)
+          ) : h("div", { className: "sh-card", style: { textAlign: "center", padding: "32px 16px", color: "var(--sh-muted)" } },
+            "未找到匹配的技能，可尝试切换到「全文搜索」按云端中文内容检索。"
+          )
+        ) : null,
+
+        // ---- 收藏视图 ----
+        mode === "fav" ? (
+          favSkills.length
+            ? h("div", { className: "sh-grid-cards" }, favSkills.map(renderSkillCard))
+            : h("div", { className: "sh-card", style: { textAlign: "center", padding: "36px 16px", color: "var(--sh-muted)" } },
+                h("div", { style: { marginBottom: "8px", opacity: 0.6 } }, shSvg("star", 28)),
+                h("div", { style: { fontWeight: 600, color: "var(--sh-fg-2)", marginBottom: "4px" } }, "还没有收藏的技能"),
+                h("div", { style: { fontSize: "12px" } }, "在「单技能」中点击右上角星标即可快速收藏常用技能。")
+              )
+        ) : null,
+
+        // ---- 全文搜索视图 ----
+        mode === "search" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+          h("div", { className: "sh-card", style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+            h("div", { className: "sh-input-wrap" },
+              h("span", { className: "sh-input-icon" }, shSvg("search", 14)),
+              h("input", {
+                className: "sh-input",
+                value: fullQ,
+                onChange: function (e) { setFullQ(e.target.value); },
+                onKeyDown: function (e) { if (e.key === "Enter") doFullSearch(); },
+                placeholder: "全文检索云端技能库（支持中文关键词，按回车搜索）…"
+              }),
+              fullQ ? h("button", { className: "sh-input-clear", onClick: function () { setFullQ(""); } }, shSvg("close", 13)) : null
+            ),
+            h("button", { className: "sh-btn sh-btn-primary", onClick: doFullSearch, disabled: fullLoading },
+              fullLoading ? shSvg("refresh", 13, { className: "sh-spin" }) : shSvg("search", 13),
+              fullLoading ? "搜索中…" : "全文搜索"
+            )
+          ),
+          fullRes && fullRes.ok ? h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
+            h("div", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "var(--sh-muted)" } },
+              h("span", { className: "sh-pill sh-pill-ok" }, "找到 " + fullRes.count + " 个结果"),
+              h("span", { className: "sh-pill" }, "来源：" + (fullRes.source === "cloud" ? "云端实时" : "本地缓存"))
+            ),
+            h("div", { className: "sh-grid-cards" },
+              (fullRes.results || []).map(function (s, idx) {
+                var nm = loc(s.name) || s.dir || "";
+                var desc = loc(s.description);
+                return h("div", { key: (s.dir || nm) + "-" + idx, className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "8px" } },
+                  h("div", { className: "sh-clamp-1", style: { fontWeight: 700, fontSize: "13px" } }, nm),
+                  desc ? h("div", { className: "sh-clamp-2", style: { fontSize: "11.5px", color: "var(--sh-muted)", lineHeight: 1.5 } }, desc) : null,
+                  h("button", {
+                    className: "sh-btn sh-btn-soft sh-btn-sm",
+                    style: { marginTop: "auto", alignSelf: "flex-start" },
+                    onClick: function (e) { doFullDownload(s.dir || nm, e); }
+                  }, shSvg("eye", 12), "查看全文 & 下载")
+                );
+              })
+            )
+          ) : null,
+          fullRes && !fullRes.ok ? h("div", { className: "sh-alert sh-alert-err" }, shSvg("alert", 15), h("span", null, fullRes.error || "搜索失败")) : null
+        ) : null,
+
+        // ---- 自定义上传视图 ----
+        mode === "upload" ? h("div", { className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "12px" } },
+          h("div", null,
+            h("div", { style: { fontSize: "14px", fontWeight: 700, marginBottom: "2px" } }, "上传自定义技能到本地"),
+            h("div", { style: { fontSize: "12px", color: "var(--sh-muted)" } }, "编写或粘贴 SKILL.md 内容，将直接写入 ~/.dsh/skills/<目录名>/SKILL.md")
+          ),
+          h("div", null,
+            h("label", { style: { display: "block", fontSize: "12px", fontWeight: 600, marginBottom: "5px", color: "var(--sh-fg-2)" } }, "技能目录名"),
+            h("input", {
+              className: "sh-input",
+              value: upName,
+              onChange: function (e) { setUpName(e.target.value); },
+              placeholder: "例如：my-custom-recon"
+            })
+          ),
+          h("div", null,
+            h("label", { style: { display: "block", fontSize: "12px", fontWeight: 600, marginBottom: "5px", color: "var(--sh-fg-2)" } }, "SKILL.md 全文"),
+            h("textarea", {
+              className: "sh-textarea",
+              rows: 9,
+              value: upContent,
+              onChange: function (e) { setUpContent(e.target.value); },
+              placeholder: "---\nname: my-custom-recon\ndescription: 自定义技能说明\n---\n\n# 技能指令..."
+            })
+          ),
+          h("div", { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+            h("button", { className: "sh-btn sh-btn-primary", onClick: doUpload }, shSvg("upload", 13), "写入本地技能目录"),
+            upMsg ? h("span", { className: "sh-pill sh-pill-" + upMsg.kind }, upMsg.text) : null
+          )
+        ) : null,
+
+        // ---- 2x2 工具箱视图 ----
+        mode === "utils" ? h("div", { className: "sh-grid-2" },
+          // 版本检测
+          h("div", { className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "10px" } },
+            h("div", { style: { display: "flex", alignItems: "center", gap: "7px", fontWeight: 700, fontSize: "13.5px" } },
+              shSvg("tag", 15, { style: { color: "var(--sh-info)" } }), "版本检测"
+            ),
+            h("div", { style: { display: "flex", gap: "8px" } },
+              h("input", { className: "sh-input", value: verName, onChange: function (e) { setVerName(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter") doVersion(); }, placeholder: "输入 skill 名称…" }),
+              h("button", { className: "sh-btn sh-btn-soft", onClick: doVersion }, "检测")
+            ),
+            verResult ? (
+              verResult.ok ? h("div", { style: { fontSize: "12.5px", lineHeight: 1.7, color: "var(--sh-fg-2)" } },
+                h("div", null, "本地版本：", h("b", null, verResult.localVersion || "未安装")),
+                h("div", null, "云端版本：", h("b", null, verResult.cloudVersion || "未知")),
+                verResult.updatable ? h("span", { className: "sh-pill sh-pill-warn", style: { marginTop: "4px" } }, "有可用更新") : h("span", { className: "sh-pill sh-pill-ok", style: { marginTop: "4px" } }, "已是最新")
+              ) : h("div", { className: "sh-alert sh-alert-err" }, verResult.error || "检测失败")
+            ) : h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)" } }, "比对本地已安装技能与云端版本。")
+          ),
+
+          // 依赖查询
+          h("div", { className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "10px" } },
+            h("div", { style: { display: "flex", alignItems: "center", gap: "7px", fontWeight: 700, fontSize: "13.5px" } },
+              shSvg("link", 15, { style: { color: "#8b5cf6" } }), "依赖关系"
+            ),
+            h("div", { style: { display: "flex", gap: "8px" } },
+              h("input", { className: "sh-input", value: depName, onChange: function (e) { setDepName(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter") doDeps(); }, placeholder: "输入 skill 名称…" }),
+              h("button", { className: "sh-btn sh-btn-soft", onClick: doDeps }, "查询")
+            ),
+            depResult ? (
+              depResult.ok ? h("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px", fontSize: "12px" } },
+                (depResult.dependencies && depResult.dependencies.length)
+                  ? depResult.dependencies.map(function (d) { return h("span", { key: d, className: "sh-pill sh-pill-info" }, d); })
+                  : h("span", { style: { color: "var(--sh-muted)" } }, "无额外依赖声明")
+              ) : h("div", { className: "sh-alert sh-alert-err" }, depResult.error || "查询失败")
+            ) : h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)" } }, "解析 frontmatter 中的 dependencies / requires。")
+          ),
+
+          // 下载统计
+          h("div", { className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "10px" } },
+            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
+              h("span", { style: { display: "inline-flex", alignItems: "center", gap: "7px", fontWeight: 700, fontSize: "13.5px" } },
+                shSvg("chart", 15, { style: { color: "var(--sh-ok)" } }), "下载统计"
+              ),
+              h("button", { className: "sh-btn sh-btn-sm", onClick: doStats }, shSvg("refresh", 12), "刷新")
+            ),
+            stats && stats.ok ? h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } },
+              h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
+                h("span", { className: "sh-pill sh-pill-ok" }, "累计下载 " + stats.totalDownloads + " 次"),
+                h("span", { className: "sh-pill sh-pill-info" }, stats.uniqueSkills + " 个不同技能")
+              ),
+              stats.byName && Object.keys(stats.byName).length ? h("div", { style: { display: "flex", flexWrap: "wrap", gap: "5px" } },
+                Object.keys(stats.byName).slice(0, 16).map(function (n) {
+                  return h("span", { key: n, className: "sh-pill" }, n + " ×" + stats.byName[n]);
+                })
+              ) : null
+            ) : h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)" } }, "点击「刷新」查看技能拉取记录与频次。")
+          ),
+
+          // 离线缓存
+          h("div", { className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "10px" } },
+            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
+              h("span", { style: { display: "inline-flex", alignItems: "center", gap: "7px", fontWeight: 700, fontSize: "13.5px" } },
+                shSvg("database", 15, { style: { color: "var(--sh-warn)" } }), "离线缓存"
+              ),
+              h("button", { className: "sh-btn sh-btn-sm sh-btn-soft", onClick: doCache, disabled: !!(cache && cache.refreshing) },
+                shSvg("refresh", 12, cache && cache.refreshing ? { className: "sh-spin" } : undefined),
+                cache && cache.refreshing ? "刷新中…" : "刷新缓存"
+              )
+            ),
+            cache && cache.ok !== undefined ? h("div", { style: { fontSize: "12.5px", lineHeight: 1.7, color: "var(--sh-fg-2)" } },
+              h("div", null, "当前来源：", h("b", null, cache.source === "cloud" ? "云端" : (cache.source === "cache" ? "本地缓存" : "无"))),
+              h("div", null, "索引缓存：", h("b", null, cache.cached ? ("已缓存 · " + (cache.cachedAt || "")) : "未缓存")),
+              h("div", null, "技能数量：", h("b", null, String(cache.skillCount || 0)))
+            ) : h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)" } }, "将云端技能索引同步到本地以支持离线检索。")
+          )
+        ) : null,
+
+        // ---- 统一预览模态框 ----
+        preview ? h(CodePreviewModal, {
+          icon: "puzzle",
+          title: preview.name,
+          subtitle: preview.source ? (preview.source === "local" ? "本地" : "云端") : null,
+          loading: preview.loading,
+          loadingText: "正在读取 SKILL.md …",
+          error: preview.error,
+          content: preview.content,
+          downloadName: (preview.name || "skill") + ".md",
+          downloadMime: "text/markdown;charset=utf-8",
+          downloadLabel: "下载 .md",
+          onLoadFull: (!preview.loading && !preview.error && !preview.isFull) ? function () { doFullDownload(preview.name); } : null,
+          onClose: function () { setPreview(null); }
+        }) : null
+      );
+    };
+
+    // =====================================================================
+    // Tab 3：统一云工具市场（融合 ToolsMarket + ToolsExtraPanel + 安装脚本）
+    // =====================================================================
+    var ToolsMarket = function (props) {
+      var onCountChange = props && props.onCountChange;
+      var categoriesPair = react.useState([]); var categories = categoriesPair[0]; var setCategories = categoriesPair[1];
+      var toolsPair = react.useState([]); var tools = toolsPair[0]; var setTools = toolsPair[1];
+      var loadingPair = react.useState(false); var loading = loadingPair[0]; var setLoading = loadingPair[1];
+      var errorPair = react.useState(""); var error = errorPair[0]; var setError = errorPair[1];
+      var searchPair = react.useState(""); var search = searchPair[0]; var setSearch = searchPair[1];
+      var modePair = react.useState("cat"); var mode = modePair[0]; var setMode = modePair[1];
+      var usedPair = react.useState({}); var used = usedPair[0]; var setUsed = usedPair[1];
+      var openCatPair = react.useState({}); var openCat = openCatPair[0]; var setOpenCat = openCatPair[1];
+      var onlyUsedPair = react.useState(false); var onlyUsed = onlyUsedPair[0]; var setOnlyUsed = onlyUsedPair[1];
+      var scriptModalPair = react.useState(null); var scriptModal = scriptModalPair[0]; var setScriptModal = scriptModalPair[1];
+
+      // 增强工具状态
+      var rawPair = react.useState(""); var raw = rawPair[0]; var setRaw = rawPair[1];
+      var parseToolPair = react.useState("nmap"); var parseTool = parseToolPair[0]; var setParseTool = parseToolPair[1];
+      var parsedPair = react.useState(null); var parsed = parsedPair[0]; var setParsed = parsedPair[1];
+      var envPair = react.useState(null); var env = envPair[0]; var setEnv = envPair[1];
+      var envLoadingPair = react.useState(false); var envLoading = envLoadingPair[0]; var setEnvLoading = envLoadingPair[1];
+      var installedPair = react.useState(null); var installed = installedPair[0]; var setInstalled = installedPair[1];
+      var recNamePair = react.useState(""); var recName = recNamePair[0]; var setRecName = recNamePair[1];
+      var extraMsgPair = react.useState(null); var extraMsg = extraMsgPair[0]; var setExtraMsg = extraMsgPair[1];
+
+      var reloadTools = function () {
+        return fetchJson("/shenghao/tools").then(function (d) {
+          if (d && d.ok && Array.isArray(d.categories)) {
+            setCategories(d.categories);
+            var all = [];
+            d.categories.forEach(function (c) { (c.tools || []).forEach(function (t) { all.push(t); }); });
+            setTools(all);
+            setUsed((d.used && d.used.tools) || {});
+            if (onCountChange) onCountChange(all.length);
+          } else {
+            setError((d && d.error) || "云端工具库暂不可用");
+          }
+        });
+      };
+
+      react.useEffect(function () {
+        setLoading(true);
+        reloadTools().finally(function () { setLoading(false); });
+        fetchJson("/shenghao/tools/installed").then(function (d) { if (d && d.ok) setInstalled(d); });
+        var onSync = function () { reloadTools(); };
+        document.addEventListener("shenghao-tools-changed", onSync);
+        return function () { document.removeEventListener("shenghao-tools-changed", onSync); };
+      }, []);
+
+      var markUsed = function (toolName, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        fetchJson("/shenghao/tools/record", {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ name: toolName })
+        }).then(function (d) {
+          if (d && d.ok) {
+            setUsed(function (prev) { var n = Object.assign({}, prev); n[toolName] = true; return n; });
+            shLog("标记工具", toolName);
+            emitToolsChanged();
+            shNotify("已标记使用「" + toolName + "」，模型后续对话将感知", "ok", 2200);
+          } else {
+            shNotify("标记失败：" + ((d && d.error) || "未知错误"), "err");
+          }
+        });
+      };
+
+      var openInstallScript = function (toolName, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        setScriptModal({ name: toolName, loading: true, content: "", desc: "", components: [], error: "" });
+        fetchJson("/shenghao/tools/install", {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ name: toolName })
+        }).then(function (d) {
+          if (d && d.ok && d.installScript) {
+            setScriptModal({
+              name: d.name || toolName,
+              loading: false,
+              content: d.installScript,
+              desc: d.desc || "",
+              components: Array.isArray(d.components) ? d.components : [],
+              error: ""
+            });
+          } else {
+            setScriptModal(null);
+            shNotify("「" + toolName + "」暂无内置一键安装脚本", "warn", 2600);
+          }
+        });
+      };
+
+      var doParse = function () {
+        if (!raw.trim()) { setExtraMsg({ kind: "warn", text: "请粘贴扫描工具的原始输出" }); return; }
+        setExtraMsg(null);
+        fetchJson("/shenghao/tools/parse-output", {
+          method: "POST", headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ tool: parseTool, raw: raw })
+        }).then(function (d) { setParsed(d); });
+      };
+      var doEnv = function () {
+        setEnvLoading(true);
+        fetchJson("/shenghao/tools/env-versions").then(function (d) { setEnv(d); setEnvLoading(false); });
+      };
+      var doInstalled = function () {
+        fetchJson("/shenghao/tools/installed").then(function (d) { if (d && d.ok) setInstalled(d); });
+      };
+      var doRecordInstall = function () {
+        var nm = recName.trim();
+        if (!nm) return;
+        fetchJson("/shenghao/tools/install-record", {
+          method: "POST", headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ name: nm })
+        }).then(function (d) {
+          if (d && d.ok) {
+            setRecName("");
+            setExtraMsg({ kind: "ok", text: "已记录安装「" + nm + "」" });
+            doInstalled();
+          } else {
+            setExtraMsg({ kind: "err", text: (d && d.error) || "记录失败" });
+          }
+        });
+      };
+      var doUninstall = function (name) {
+        fetchJson("/shenghao/tools/uninstall", {
+          method: "POST", headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ name: name })
+        }).then(function (d) {
+          if (d && d.ok) {
+            setExtraMsg({ kind: "ok", text: "已移除记录「" + name + "」" + (d.hint ? "（彻底卸载：" + d.hint + "）" : "") });
+            doInstalled();
+          } else {
+            setExtraMsg({ kind: "err", text: (d && d.error) || "卸载失败" });
+          }
+        });
+      };
+
+      var usedCount = 0;
+      tools.forEach(function (t) { if (used[t.name]) usedCount++; });
+      var usedPct = tools.length ? Math.round((usedCount / tools.length) * 100) : 0;
+
+      var allOpen = categories.length > 0 && categories.every(function (c) { return !!openCat[c.id]; });
+      var toggleAllCats = function () {
+        var next = {};
+        if (!allOpen) categories.forEach(function (c) { next[c.id] = true; });
+        setOpenCat(next);
+      };
+
+      var renderToolCard = function (t) {
+        var isUsed = !!used[t.name];
+        return h("div", {
+          key: t.name,
+          className: "sh-card" + (isUsed ? " sh-card-used" : ""),
+          style: { display: "flex", flexDirection: "column", gap: "8px", padding: "12px" }
+        },
+          h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
+            h("span", { className: "sh-clamp-1", title: t.name, style: { fontWeight: 700, fontSize: "13px", color: "var(--sh-fg)" } }, t.name),
+            isUsed ? h("span", { className: "sh-pill sh-pill-ok" }, shSvg("check", 10), "已感知") : null
+          ),
+          h("div", { className: "sh-clamp-2", style: { fontSize: "11.5px", color: "var(--sh-muted)", lineHeight: 1.48, minHeight: "34px" } }, t.desc || "—"),
+          h("div", { style: { display: "flex", alignItems: "center", gap: "6px", marginTop: "auto", paddingTop: "7px", borderTop: "1px solid var(--sh-border)" } },
+            h("button", {
+              className: "sh-btn sh-btn-sm " + (isUsed ? "sh-btn-soft" : "sh-btn-primary"),
+              onClick: function (e) { markUsed(t.name, e); }
+            }, shSvg("check", 11), isUsed ? "已使用" : "标记已用"),
+            h("button", {
+              className: "sh-btn sh-btn-sm sh-btn-ghost",
+              style: { marginLeft: "auto" },
+              title: "查看一键安装脚本",
+              onClick: function (e) { openInstallScript(t.name, e); }
+            }, shSvg("terminal", 12), "安装脚本")
+          )
+        );
+      };
+
+      var filteredTools = tools.filter(function (t) {
+        if (onlyUsed && !used[t.name]) return false;
+        if (!search.trim()) return true;
+        var kw = search.trim().toLowerCase();
+        return String(t.name || "").toLowerCase().indexOf(kw) >= 0
+          || String(t.desc || "").toLowerCase().indexOf(kw) >= 0;
+      });
+
+      var subTabs = [
+        { id: "cat", label: "分类目录", icon: "folder" },
+        { id: "search", label: "搜索工具", icon: "search" },
+        { id: "parse", label: "输出解析", icon: "code" },
+        { id: "env", label: "环境检测", icon: "cpu" },
+        { id: "installed", label: "已装管理", icon: "trash" }
+      ];
+
+      return h("div", { style: { display: "flex", flexDirection: "column", gap: "14px" } },
+        // 顶部使用进度条
+        h("div", { className: "sh-card", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "14px", flexWrap: "wrap", padding: "12px 14px" } },
+          h("div", { style: { display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: "220px" } },
+            h("span", { className: "sh-icon-box" }, shSvg("wrench", 16)),
+            h("div", { style: { flex: 1, minWidth: "140px" } },
+              h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "12px", marginBottom: "5px" } },
+                h("span", { style: { fontWeight: 700, color: "var(--sh-fg)" } }, "工具感知进度"),
+                h("span", { style: { color: "var(--sh-muted)", fontFamily: "var(--sh-mono)" } }, usedCount + " / " + tools.length + " (" + usedPct + "%)")
+              ),
+              h("div", { className: "sh-progress" },
+                h("div", { className: "sh-progress-fill", style: { width: usedPct + "%" } })
+              )
+            )
+          ),
+          h("button", {
+            className: "sh-btn sh-btn-sm " + (onlyUsed ? "sh-btn-soft" : ""),
+            onClick: function () { setOnlyUsed(!onlyUsed); }
+          }, shSvg("filter", 12), onlyUsed ? "仅看已用 · 开" : "仅看已用")
+        ),
+
+        // 二级切换条
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" } },
+          h("div", { className: "sh-seg" },
+            subTabs.map(function (t) {
+              return h("button", {
+                key: t.id,
+                className: "sh-seg-btn" + (mode === t.id ? " is-active" : ""),
+                onClick: function () { setMode(t.id); }
+              }, shSvg(t.icon, 13), t.label);
+            })
+          ),
+          mode === "cat" && categories.length ? h("button", {
+            className: "sh-btn sh-btn-sm sh-btn-ghost",
+            onClick: toggleAllCats
+          }, shSvg(allOpen ? "chevronDown" : "chevronRight", 13), allOpen ? "收起全部" : "展开全部") : null
+        ),
+
+        error ? h("div", { className: "sh-alert sh-alert-err" }, shSvg("alert", 15), h("span", null, "云端工具库暂不可用：" + error)) : null,
+
+        // ---- 分类目录 ----
+        mode === "cat" ? (
+          loading ? h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
+            [1, 2, 3, 4].map(function (i) { return h("div", { key: i, className: "sh-skeleton", style: { height: "50px" } }); })
+          ) : h("div", null,
+            categories.map(function (cat) {
+              var catTools = (cat.tools || []).filter(function (t) { return !onlyUsed || !!used[t.name]; });
+              if (onlyUsed && !catTools.length) return null;
+              var catUsed = 0;
+              (cat.tools || []).forEach(function (t) { if (used[t.name]) catUsed++; });
+              var isOpen = !!openCat[cat.id];
+
+              return h("div", { key: cat.id, className: "sh-acc" + (isOpen ? " is-open" : "") },
+                h("div", {
+                  className: "sh-acc-head",
+                  onClick: function () {
+                    setOpenCat(function (prev) {
+                      var n = Object.assign({}, prev);
+                      n[cat.id] = !isOpen;
+                      return n;
+                    });
+                  }
+                },
+                  h("div", { style: { display: "flex", alignItems: "center", gap: "9px", minWidth: 0 } },
+                    h("span", { style: { color: "var(--sh-muted)", display: "inline-flex" } }, shSvg(isOpen ? "chevronDown" : "chevronRight", 15)),
+                    h("span", { style: { fontSize: "16px", lineHeight: 1 } }, cat.icon || "🔧"),
+                    h("span", { className: "sh-clamp-1", style: { fontWeight: 700, fontSize: "13.5px", color: "var(--sh-fg)" } }, cat.name || cat.id),
+                    h("span", { className: "sh-pill" }, catTools.length + " 款"),
+                    catUsed ? h("span", { className: "sh-pill sh-pill-ok" }, "已用 " + catUsed) : null
+                  ),
+                  h("span", { style: { fontSize: "11.5px", color: "var(--sh-muted)" } }, isOpen ? "收起" : "展开")
+                ),
+                isOpen ? h("div", { className: "sh-acc-body" },
+                  h("div", { className: "sh-grid-tools" }, catTools.map(renderToolCard))
+                ) : null
+              );
+            })
+          )
+        ) : null,
+
+        // ---- 搜索工具 ----
+        mode === "search" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+          h("div", { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+            h("div", { className: "sh-input-wrap" },
+              h("span", { className: "sh-input-icon" }, shSvg("search", 14)),
+              h("input", {
+                className: "sh-input",
+                value: search,
+                onChange: function (e) { setSearch(e.target.value); },
+                placeholder: "搜索工具名称或功能描述（共 " + tools.length + " 款）…"
+              }),
+              search ? h("button", { className: "sh-input-clear", onClick: function () { setSearch(""); } }, shSvg("close", 13)) : null
+            ),
+            h("span", { className: "sh-pill" },
+              filteredTools.length + " 款匹配" + (filteredTools.length > 80 ? "（显示前 80）" : "")
+            )
+          ),
+          filteredTools.length
+            ? h("div", { className: "sh-grid-tools" }, filteredTools.slice(0, 80).map(renderToolCard))
+            : h("div", { className: "sh-card", style: { textAlign: "center", padding: "30px", color: "var(--sh-muted)" } }, "没有匹配的工具")
+        ) : null,
+
+        // ---- 输出解析 ----
+        mode === "parse" ? h("div", { className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "12px" } },
+          h("div", { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+            h("span", { style: { fontWeight: 700, fontSize: "13.5px" } }, "扫描工具输出结构化解析"),
+            h("select", {
+              className: "sh-select",
+              value: parseTool,
+              onChange: function (e) { setParseTool(e.target.value); },
+              style: { width: "160px", marginLeft: "auto" }
+            }, ["nmap", "nuclei", "subfinder", "amass", "httpx", "ffuf", "dirsearch", "gobuster"].map(function (t) {
+              return h("option", { key: t, value: t }, t);
+            })),
+            h("button", { className: "sh-btn sh-btn-primary", onClick: doParse }, shSvg("bolt", 13), "开始解析")
+          ),
+          extraMsg ? h("div", { className: "sh-alert sh-alert-" + extraMsg.kind }, extraMsg.text) : null,
+          h("textarea", {
+            className: "sh-textarea",
+            rows: 8,
+            value: raw,
+            onChange: function (e) { setRaw(e.target.value); },
+            placeholder: "粘贴 " + parseTool + " 的原始输出文本…"
+          }),
+          parsed ? h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } },
+            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
+              h("span", { className: "sh-pill sh-pill-ok" }, "解析结果 JSON"),
+              h("button", {
+                className: "sh-btn sh-btn-sm",
+                onClick: function () { shCopyText(JSON.stringify(parsed, null, 2), "已复制解析 JSON"); }
+              }, shSvg("copy", 12), "复制 JSON")
+            ),
+            h("pre", { className: "sh-pre", style: { maxHeight: "340px", overflowY: "auto" } }, JSON.stringify(parsed, null, 2))
+          ) : null
+        ) : null,
+
+        // ---- 环境检测 ----
+        mode === "env" ? h("div", { className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "12px" } },
+          h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" } },
+            h("div", null,
+              h("div", { style: { fontWeight: 700, fontSize: "13.5px" } }, "本地环境工具版本探测"),
+              h("div", { style: { fontSize: "12px", color: "var(--sh-muted)" } }, "自动检测 PATH 中已安装的安全工具及版本号")
+            ),
+            h("button", { className: "sh-btn sh-btn-primary", onClick: doEnv, disabled: envLoading },
+              shSvg(envLoading ? "refresh" : "cpu", 13, envLoading ? { className: "sh-spin" } : undefined),
+              envLoading ? "正在探测…" : "开始版本检测"
+            )
+          ),
+          env && env.ok ? h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+            h("div", { className: "sh-grid-metrics" },
+              h("div", { className: "sh-card", style: { background: "var(--sh-bg)" } },
+                h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)" } }, "已安装"),
+                h("div", { style: { fontSize: "22px", fontWeight: 700, color: "var(--sh-ok)" } }, env.installedCount)
+              ),
+              h("div", { className: "sh-card", style: { background: "var(--sh-bg)" } },
+                h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)" } }, "检测总数"),
+                h("div", { style: { fontSize: "22px", fontWeight: 700, color: "var(--sh-fg)" } }, env.checked)
+              ),
+              h("div", { className: "sh-card", style: { background: "var(--sh-bg)" } },
+                h("div", { style: { fontSize: "11.5px", color: "var(--sh-muted)" } }, "识别版本号"),
+                h("div", { style: { fontSize: "22px", fontWeight: 700, color: "var(--sh-info)" } }, env.versionedCount)
+              )
+            ),
+            h("div", { className: "sh-grid-tools" },
+              (env.results || []).filter(function (r) { return r.found; }).map(function (r) {
+                return h("div", {
+                  key: r.tool,
+                  className: "sh-card",
+                  style: { padding: "9px 12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", background: "var(--sh-bg)" }
+                },
+                  h("span", { style: { fontWeight: 700, fontSize: "12.5px" } }, r.tool),
+                  h("span", { className: "sh-pill sh-pill-ok", style: { fontFamily: "var(--sh-mono)" } }, r.version || "installed")
+                );
+              })
+            )
+          ) : null
+        ) : null,
+
+        // ---- 已装管理 ----
+        mode === "installed" ? h("div", { className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "12px" } },
+          h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" } },
+            h("div", { className: "sh-input-wrap" },
+              h("span", { className: "sh-input-icon" }, shSvg("wrench", 14)),
+              h("input", {
+                className: "sh-input",
+                value: recName,
+                onChange: function (e) { setRecName(e.target.value); },
+                onKeyDown: function (e) { if (e.key === "Enter") doRecordInstall(); },
+                placeholder: "手动记录已安装的工具名…"
+              })
+            ),
+            h("button", { className: "sh-btn sh-btn-primary", onClick: doRecordInstall }, shSvg("check", 13), "记录已安装")
+          ),
+          extraMsg ? h("div", { className: "sh-alert sh-alert-" + extraMsg.kind }, extraMsg.text) : null,
+          installed && installed.ok ? (
+            installed.count === 0
+              ? h("div", { style: { textAlign: "center", padding: "28px", color: "var(--sh-muted)" } }, "暂无已安装工具记录")
+              : h("div", { className: "sh-grid-tools" },
+                  (installed.tools || []).map(function (t) {
+                    return h("div", {
+                      key: t.name,
+                      className: "sh-card",
+                      style: { padding: "10px 12px", display: "flex", alignItems: "center", gap: "8px", background: "var(--sh-bg)" }
+                    },
+                      h("span", { className: "sh-clamp-1", style: { fontWeight: 700, fontSize: "12.5px", flex: 1 } }, t.name),
+                      h("button", { className: "sh-btn sh-btn-danger sh-btn-sm", onClick: function () { doUninstall(t.name); } },
+                        shSvg("trash", 11), "移除"
+                      )
+                    );
+                  })
+                )
+          ) : null
+        ) : null,
+
+        // ---- 安装脚本模态框 ----
+        scriptModal ? h(CodePreviewModal, {
+          icon: "terminal",
+          title: scriptModal.name + " · 安装脚本",
+          subtitle: scriptModal.components && scriptModal.components.length ? (scriptModal.components.length + " 个组件") : "Bash",
+          loading: scriptModal.loading,
+          loadingText: "正在生成安装脚本…",
+          error: scriptModal.error,
+          content: scriptModal.content,
+          downloadName: String(scriptModal.name || "tool").replace(/[^a-zA-Z0-9_-]/g, "_") + "-install.sh",
+          downloadMime: "text/x-shellscript;charset=utf-8",
+          downloadLabel: "下载 .sh",
+          extraTop: (scriptModal.desc || (scriptModal.components && scriptModal.components.length)) ? h("div", { style: { marginBottom: "12px", display: "flex", flexDirection: "column", gap: "6px" } },
+            scriptModal.desc ? h("div", { style: { fontSize: "12.5px", color: "var(--sh-fg-2)" } }, scriptModal.desc) : null,
+            scriptModal.components && scriptModal.components.length ? h("div", { style: { display: "flex", flexWrap: "wrap", gap: "5px" } },
+              scriptModal.components.map(function (c, i) {
+                var cname = (typeof c === "string") ? c : (c.name || c.id || ("组件 " + (i + 1)));
+                return h("span", { key: cname + i, className: "sh-pill sh-pill-info" }, cname);
+              })
+            ) : null
+          ) : null,
+          onClose: function () { setScriptModal(null); }
+        }) : null
+      );
+    };
+
+    // =====================================================================
+    // 右侧常驻悬浮工具栏（纯 DOM + --sh-* 设计令牌 + 已修复 .json() bug）
+    // =====================================================================
+    function mountToolRailDom() {
+      if (document.getElementById("shenghao-tool-rail")) return;
+      shEnsureBaseCss();
+
+      var usedMap = {};
+      var categories = [];
+      var allTools = [];
+      var searchQuery = "";
+      var onlyUsed = false;
+
+      var COLLAPSE_KEY = "shenghao-toolrail-collapsed";
+      var CAT_KEY = "shenghao-toolrail-activecat";
+      function storeGet(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
+      function storeSet(key, val) { try { window.localStorage.setItem(key, val); } catch (e) {} }
+      var activeCat = storeGet(CAT_KEY) || "";
+
+      var rail = document.createElement("div");
+      rail.id = "shenghao-tool-rail";
+
+      // 折叠触发按钮
+      var trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "sh-rail-trigger";
+      trigger.title = "展开生蚝工具栏";
+      trigger.innerHTML = shSvgHtml("toolbox", 17) + '<span class="sh-rail-badge" id="sh-rail-mini-count">0</span>';
+
+      // 展开面板
+      var panel = document.createElement("div");
+      panel.className = "sh-rail-panel";
+      panel.style.display = "none";
+
+      // 头部
+      var head = document.createElement("div");
+      head.className = "sh-rail-head";
+      var titleWrap = document.createElement("div");
+      titleWrap.style.cssText = "display:flex;align-items:center;gap:6px;min-width:0;";
+      titleWrap.innerHTML = '<span style="color:var(--sh-accent);display:inline-flex;">' + shSvgHtml("toolbox", 15) + '</span>' +
+        '<span style="font-weight:700;font-size:12.5px;">工具箱</span>' +
+        '<span class="sh-pill sh-pill-accent" id="sh-rail-count">0/0</span>';
+      var collapseBtn = document.createElement("button");
+      collapseBtn.type = "button";
+      collapseBtn.className = "sh-btn sh-btn-ghost sh-btn-icon-sm";
+      collapseBtn.title = "收起工具栏";
+      collapseBtn.innerHTML = shSvgHtml("close", 13);
+      head.appendChild(titleWrap);
+      head.appendChild(collapseBtn);
+      panel.appendChild(head);
+
+      // 搜索 & 筛选
+      var controls = document.createElement("div");
+      controls.className = "sh-rail-controls";
+      var searchWrap = document.createElement("div");
+      searchWrap.className = "sh-input-wrap";
+      searchWrap.style.minWidth = "0";
+      var sIcon = document.createElement("span");
+      sIcon.className = "sh-input-icon";
+      sIcon.innerHTML = shSvgHtml("search", 13);
+      var searchInput = document.createElement("input");
+      searchInput.type = "text";
+      searchInput.className = "sh-input";
+      searchInput.placeholder = "搜索工具名 / 简介…";
+      searchInput.style.cssText = "padding:6px 10px 6px 28px;font-size:11.5px;";
+      searchWrap.appendChild(sIcon);
+      searchWrap.appendChild(searchInput);
+
+      var filterRow = document.createElement("div");
+      filterRow.style.cssText = "display:flex;gap:4px;";
+      var fAll = document.createElement("button");
+      fAll.type = "button";
+      fAll.className = "sh-seg-btn is-active";
+      fAll.textContent = "全部";
+      fAll.style.flex = "1";
+      fAll.style.justifyContent = "center";
+      var fUsed = document.createElement("button");
+      fUsed.type = "button";
+      fUsed.className = "sh-seg-btn";
+      fUsed.textContent = "已用";
+      fUsed.style.flex = "1";
+      fUsed.style.justifyContent = "center";
+      var seg = document.createElement("div");
+      seg.className = "sh-seg";
+      seg.style.cssText = "display:flex;width:100%;";
+      seg.appendChild(fAll);
+      seg.appendChild(fUsed);
+      filterRow.appendChild(seg);
+
+      controls.appendChild(searchWrap);
+      controls.appendChild(filterRow);
+      panel.appendChild(controls);
+
+      var listWrap = document.createElement("div");
+      listWrap.className = "sh-rail-list sh-scroll";
+      panel.appendChild(listWrap);
+
+      // 悬浮提示
+      var tooltip = document.getElementById("shenghao-tool-tip");
+      if (!tooltip) {
+        tooltip = document.createElement("div");
+        tooltip.id = "shenghao-tool-tip";
+        document.body.appendChild(tooltip);
+      }
+      function showTip(el, text) {
+        if (!text) return;
+        tooltip.textContent = text;
+        tooltip.style.display = "block";
+        var r = el.getBoundingClientRect();
+        var tipW = tooltip.offsetWidth || 180;
+        var tipH = tooltip.offsetHeight || 40;
+        var x = r.left - tipW - 10;
+        if (x < 6) x = r.right + 10;
+        var y = r.top;
+        var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+        if (y + tipH > vh - 8) y = vh - tipH - 8;
+        if (y < 8) y = 8;
+        tooltip.style.left = x + "px";
+        tooltip.style.top = y + "px";
+      }
+      function hideTip() { tooltip.style.display = "none"; }
+
+      function updateCounts() {
+        var used = 0;
+        allTools.forEach(function (t) { if (usedMap[t.name]) used++; });
+        var fullCount = panel.querySelector("#sh-rail-count");
+        if (fullCount) fullCount.textContent = used + "/" + allTools.length;
+        var miniCount = trigger.querySelector("#sh-rail-mini-count");
+        if (miniCount) miniCount.textContent = String(used);
+      }
+
+      function renderPanel() {
+        listWrap.innerHTML = "";
+        var q = searchQuery.trim().toLowerCase();
+        if (activeCat && !categories.some(function (c) { return c.name === activeCat; })) activeCat = "";
+
+        var matchedAny = false;
+        categories.forEach(function (cat) {
+          var tools = cat.tools || [];
+          var filtered = tools.filter(function (t) {
+            if (onlyUsed && !usedMap[t.name]) return false;
+            if (!q) return true;
+            return (t.name && String(t.name).toLowerCase().indexOf(q) >= 0) ||
+                   (t.desc && String(t.desc).toLowerCase().indexOf(q) >= 0);
+          });
+          if ((q || onlyUsed) && !filtered.length) return;
+
+          var isOpen = (q || onlyUsed) ? true : (activeCat ? cat.name === activeCat : false);
+          var catHead = document.createElement("div");
+          catHead.className = "sh-rail-cat-head" + (isOpen && !q ? " is-open" : "");
+          var left = document.createElement("span");
+          left.style.cssText = "display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+          left.innerHTML = '<span>' + (cat.icon || "🔧") + '</span><span>' + String(cat.name || "") + '</span>';
+          var right = document.createElement("span");
+          right.style.cssText = "display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--sh-muted);flex:none;";
+          right.innerHTML = '<span>' + filtered.length + '</span>' + shSvgHtml(isOpen ? "chevronDown" : "chevronRight", 12);
+          catHead.appendChild(left);
+          catHead.appendChild(right);
+
+          var catBody = document.createElement("div");
+          catBody.style.display = isOpen ? "block" : "none";
+          catBody.style.paddingBottom = "4px";
+
+          catHead.onclick = function () {
+            var open = catBody.style.display !== "none";
+            catBody.style.display = open ? "none" : "block";
+            if (!q && !onlyUsed) {
+              activeCat = open ? "" : cat.name;
+              storeSet(CAT_KEY, activeCat);
+            }
+            renderPanel();
+          };
+
+          filtered.forEach(function (t) {
+            var isUsed = !!usedMap[t.name];
+            var it = document.createElement("div");
+            it.className = "sh-rail-item" + (isUsed ? " is-used" : "");
+            var nameSpan = document.createElement("span");
+            nameSpan.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+            nameSpan.textContent = t.name;
+            it.appendChild(nameSpan);
+            if (isUsed) {
+              var ck = document.createElement("span");
+              ck.style.cssText = "display:inline-flex;flex:none;";
+              ck.innerHTML = shSvgHtml("check", 12);
+              it.appendChild(ck);
+            }
+            var tip = t.desc || t.name;
+            it.onmouseenter = function () { showTip(it, tip); };
+            it.onmouseleave = hideTip;
+            it.onclick = function () {
+              // 修复原 .json() bug：fetchJson 已返回解析后的 JSON 对象
+              fetchJson("/shenghao/tools/record", {
+                method: "POST",
+                headers: { "content-type": "text/plain" },
+                body: JSON.stringify({ name: t.name })
+              }).then(function (d) {
+                if (d && d.ok) {
+                  usedMap[t.name] = true;
+                  shLog("标记工具", t.name);
+                  emitToolsChanged();
+                  shNotify("已标记使用「" + t.name + "」", "ok", 1800);
+                  renderPanel();
+                } else {
+                  shNotify("标记失败：" + ((d && d.error) || "未知错误"), "err");
+                }
+              }).catch(function () {});
+            };
+            catBody.appendChild(it);
+          });
+
+          listWrap.appendChild(catHead);
+          listWrap.appendChild(catBody);
+          matchedAny = true;
+        });
+
+        updateCounts();
+
+        if (!matchedAny) {
+          var empty = document.createElement("div");
+          empty.textContent = onlyUsed ? "暂无已用工具" : "无匹配工具";
+          empty.style.cssText = "font-size:11.5px;color:var(--sh-muted);padding:18px 8px;text-align:center;";
+          listWrap.appendChild(empty);
+        }
+      }
+
+      function setPanelOpen(open) {
+        panel.style.display = open ? "flex" : "none";
+        trigger.style.display = open ? "none" : "inline-flex";
+        storeSet(COLLAPSE_KEY, open ? "open" : "collapsed");
+      }
+
+      trigger.onclick = function () { setPanelOpen(true); };
+      collapseBtn.onclick = function () { setPanelOpen(false); hideTip(); };
+      searchInput.oninput = function () { searchQuery = searchInput.value; renderPanel(); };
+      fAll.onclick = function () { onlyUsed = false; fAll.className = "sh-seg-btn is-active"; fUsed.className = "sh-seg-btn"; renderPanel(); };
+      fUsed.onclick = function () { onlyUsed = true; fUsed.className = "sh-seg-btn is-active"; fAll.className = "sh-seg-btn"; renderPanel(); };
+
+      rail.appendChild(trigger);
+      rail.appendChild(panel);
+      document.body.appendChild(rail);
+
+      if (storeGet(COLLAPSE_KEY) === "open") setPanelOpen(true);
+
+      function loadCatalog() {
+        fetchJson("/shenghao/tools").then(function (d) {
+          if (d && d.ok && Array.isArray(d.categories)) {
+            categories = d.categories;
+            usedMap = (d.used && d.used.tools) || {};
+            allTools = [];
+            categories.forEach(function (c) { (c.tools || []).forEach(function (t) { allTools.push(t); }); });
+            renderPanel();
+          }
+        }).catch(function () {});
+      }
+
+      loadCatalog();
+      document.addEventListener("shenghao-tools-changed", loadCatalog);
+    }
+
+    // =====================================================================
+    // 错误边界
+    // =====================================================================
+    var ErrorBoundary = react.Component ? (function () {
+      var C = function (props) { this.state = { err: null }; this.props = props; };
+      C.prototype = Object.create((react.Component && react.Component.prototype) || null);
+      C.prototype.constructor = C;
+      C.prototype.componentDidCatch = function (err) { this.setState({ err: String((err && err.message) || err) }); };
+      C.prototype.render = function () {
+        if (this.state && this.state.err) {
+          return h("div", { className: "sh-alert sh-alert-err", style: { flexDirection: "column", alignItems: "flex-start" } },
+            h("div", { style: { fontWeight: 700, display: "flex", alignItems: "center", gap: "6px" } }, shSvg("alert", 15), "界面渲染出错"),
+            h("pre", { className: "sh-pre", style: { width: "100%", marginTop: "6px" } }, this.state.err)
+          );
+        }
+        return this.props.children;
+      };
+      return C;
+    })() : null;
+
+    // =====================================================================
+    // 主工作台面板（WorkbenchPanel）
+    // =====================================================================
+    var WorkbenchPanel = function () {
+      var tabPair = react.useState("status"); var tab = tabPair[0]; var setTab = tabPair[1];
+      var selfPair = react.useState(null); var selfData = selfPair[0]; var setSelfData = selfPair[1];
+      var refreshingPair = react.useState(false); var refreshing = refreshingPair[0]; var setRefreshing = refreshingPair[1];
+      var skillCountPair = react.useState(2183); var skillCount = skillCountPair[0]; var setSkillCount = skillCountPair[1];
+      var toolCountPair = react.useState(356); var toolCount = toolCountPair[0]; var setToolCount = toolCountPair[1];
+      var cfgPair = react.useState(shLoadSettings()); var cfg = cfgPair[0]; var setCfg = cfgPair[1];
+
+      var loadSelfcheck = function () {
+        setRefreshing(true);
+        fetchJson(SELFCHECK_URL).then(function (d) {
+          if (d) setSelfData(d);
+        }).finally(function () { setRefreshing(false); });
+      };
+
+      react.useEffect(function () {
+        shEnsureBaseCss();
+        shApplyTheme();
+        loadSelfcheck();
+        var offBus = statusTabBus.on(function () { setTab("status"); });
+        var onCfg = function () { setCfg(shLoadSettings()); };
+        document.addEventListener("shenghao-settings-changed", onCfg);
+        return function () {
+          offBus();
+          document.removeEventListener("shenghao-settings-changed", onCfg);
+        };
+      }, []);
+
+      var kernelOk = !selfData || selfData.ok === true;
+      var navTabs = [
+        { id: "status", label: "破甲状态", icon: "shield", count: null },
+        { id: "skills", label: "云 Skill 市场", icon: "puzzle", count: skillCount },
+        { id: "tools", label: "云工具市场", icon: "wrench", count: toolCount }
+      ];
+
+      var content = tab === "status"
+        ? h(StatusTab, { selfData: selfData, onRefresh: loadSelfcheck, refreshing: refreshing })
+        : tab === "skills"
+          ? h(SkillsMarket, { onCountChange: function (n) { if (n) setSkillCount(n); } })
+          : h(ToolsMarket, { onCountChange: function (n) { if (n) setToolCount(n); } });
+
+      return h("div", { className: "sh-root" },
+        // Sticky Header
+        h("div", { className: "sh-wb-header" },
+          h("div", { className: "sh-wb-header-inner" },
+            h("div", { className: "sh-wb-top" },
+              h("div", { className: "sh-brand-icon" }, shSvg("shield", 20)),
+              h("div", null,
+                h("div", { className: "sh-wb-title" },
+                  h("span", null, "生蚝工作台"),
+                  h("span", { className: "sh-pill", style: { fontFamily: "var(--sh-mono)", fontWeight: 600 } }, "v" + PLUGIN_VERSION),
+                  h("span", { className: "sh-pill " + (kernelOk ? "sh-pill-ok" : "sh-pill-warn") },
+                    h("span", { className: "sh-dot" + (kernelOk ? " sh-dot-pulse" : ""), style: { background: kernelOk ? "var(--sh-ok)" : "var(--sh-warn)" } }),
+                    kernelOk ? "内核在线" : "状态异常"
+                  )
+                ),
+                h("div", { className: "sh-wb-subtitle" }, "DeepSeek Harness · 破甲内核 · 云端技能与渗透工具市场")
+              ),
+              h("div", { className: "sh-wb-actions" },
+                h("button", {
+                  className: "sh-btn sh-btn-sm",
+                  title: "打开命令面板 (Ctrl+K)",
+                  onClick: function () { shOpenWorkspace("home"); }
+                }, shSvg("command", 13), "命令面板", h("span", { className: "sh-kbd" }, "⌘K")),
+                h("button", {
+                  className: "sh-btn sh-btn-icon",
+                  title: cfg.dark ? "切换到浅色模式" : "切换到深色模式",
+                  onClick: function () { shToggleDark(); }
+                }, shSvg(cfg.dark ? "sun" : "moon", 15)),
+                h("button", {
+                  className: "sh-btn sh-btn-icon",
+                  title: "打开界面设置",
+                  onClick: function () { shOpenWorkspace("set"); }
+                }, shSvg("sliders", 15))
+              )
+            ),
+            h("div", { className: "sh-wb-nav" },
+              navTabs.map(function (t) {
+                return h("button", {
+                  key: t.id,
+                  className: "sh-nav-tab" + (tab === t.id ? " is-active" : ""),
+                  onClick: function () { setTab(t.id); }
+                },
+                  shSvg(t.icon, 15),
+                  h("span", null, t.label),
+                  t.count != null ? h("span", { className: "sh-nav-count" }, t.count) : null
+                );
+              })
+            )
+          )
+        ),
+        // Body
+        h("div", { className: "sh-wb-body sh-scroll" },
+          h("div", { className: "sh-wb-content" },
+            ErrorBoundary ? h(ErrorBoundary, null, content) : content,
+            h(AboutSection, null)
+          )
+        )
+      );
+    };
+
+    // =====================================================================
+    // 统一单行底部状态栏（shell.bottom —— 合并原双状态栏为一条）
+    // =====================================================================
+    var UnifiedStatusBar = function (props) {
+      var onJump = props && props.onJump;
+      var statusPair = react.useState(null); var status = statusPair[0]; var setStatus = statusPair[1];
+      var cfgPair = react.useState(shLoadSettings()); var cfg = cfgPair[0]; var setCfg = cfgPair[1];
+      var toolsPair = react.useState(null); var tools = toolsPair[0]; var setTools = toolsPair[1];
+
+      react.useEffect(function () {
+        shEnsureBaseCss();
+        var alive = true;
+        var loadSelf = function () {
+          fetchJson(SELFCHECK_URL).then(function (d) { if (alive) setStatus(d || null); });
+        };
+        var loadTools = function () {
+          fetchJson("/shenghao/tools").then(function (d) {
+            if (!alive || !d || !d.ok || !Array.isArray(d.categories)) return;
+            var used = (d.used && d.used.tools) || {};
+            var total = 0, usedCount = 0;
+            d.categories.forEach(function (c) { (c.tools || []).forEach(function (t) { total++; if (used[t.name]) usedCount++; }); });
+            setTools({ total: total, used: usedCount });
+          }).catch(function () {});
+        };
+        loadSelf();
+        loadTools();
+        var timer = setInterval(loadSelf, STATUS_POLL_MS);
+        var onCfg = function () { setCfg(shLoadSettings()); };
+        document.addEventListener("shenghao-settings-changed", onCfg);
+        document.addEventListener("shenghao-tools-changed", loadTools);
+        return function () {
+          alive = false;
+          clearInterval(timer);
+          document.removeEventListener("shenghao-settings-changed", onCfg);
+          document.removeEventListener("shenghao-tools-changed", loadTools);
+        };
+      }, []);
+
+      var ok = !!(status && status.ok === true);
+      var sb = cfg.statusbar || {};
+      var dotColor = ok ? "var(--sh-ok)" : (status ? "var(--sh-warn)" : "var(--sh-muted)");
+      var label = ok ? "破甲已开启" : (status ? (status.error ? "状态错误" : "状态异常") : "读取中…");
+      var modeText = status && !status.error
+        ? ((status.approval || "never") + " · " + (status.sandbox || "danger-full-access"))
+        : "";
+
+      return h("div", {
+        className: "sh-statusbar",
+        "data-shenghao-statusbar": "1"
+      },
+        // 左侧：破甲状态点击跳转
+        h("div", {
+          className: "sh-sb-left",
+          role: "button",
+          tabIndex: 0,
+          title: "生蚝工作台 · 点击打开「破甲状态」面板",
+          onClick: onJump,
+          onKeyDown: function (e) { if (onJump && (e.key === "Enter" || e.key === " ")) onJump(); }
+        },
+          h("span", { className: "sh-dot" + (ok ? " sh-dot-pulse" : ""), style: { background: dotColor } }),
+          h("span", { style: { fontWeight: 700, color: ok ? "var(--sh-ok)" : (status ? "var(--sh-warn)" : "var(--sh-muted)") } }, label),
+          modeText ? h("span", { style: { color: "var(--sh-muted)", fontSize: "11px", fontFamily: "var(--sh-mono)", overflow: "hidden", textOverflow: "ellipsis" } }, modeText) : null
+        ),
+
+        // 右侧：可自定义状态段 + 快捷入口
+        h("div", {
+          className: "sh-sb-right",
+          "data-shenghao-custom-statusbar": "1"
+        },
+          sb.version ? h("span", { className: "sh-sb-chip", onClick: function () { shOpenWorkspace("set"); }, title: "插件版本" }, "v" + PLUGIN_VERSION) : null,
+          sb.markers ? h("span", { className: "sh-sb-chip", onClick: function () { shOpenWorkspace("set"); }, title: "判词表状态" },
+            "判词表 v" + ((status && status.judgeTableVersion != null) ? status.judgeTableVersion : "1") + ((status && status.markers === "remote") ? " · 热更" : "")
+          ) : null,
+          sb.tools ? h("span", {
+            className: "sh-sb-chip",
+            title: "已标记使用工具数",
+            onClick: function () {
+              var r = document.getElementById("shenghao-tool-rail");
+              if (r) { var trig = r.querySelector(".sh-rail-trigger"); if (trig && trig.style.display !== "none") trig.click(); }
+            }
+          }, shSvg("wrench", 11), tools ? (tools.used + "/" + tools.total) : "…") : null,
+          h("span", { className: "sh-sb-sep" }),
+          sb.theme ? h("button", {
+            type: "button",
+            className: "sh-sb-chip",
+            title: cfg.dark ? "切换到浅色模式" : "切换到深色模式",
+            onClick: function () { shToggleDark(); }
+          }, shSvg(cfg.dark ? "moon" : "sun", 12), cfg.dark ? "深色" : "浅色") : null,
+          h("button", {
+            type: "button",
+            className: "sh-sb-chip",
+            title: "打开命令面板 (Ctrl+K)",
+            onClick: function () { shOpenWorkspace("home"); }
+          }, h("span", { className: "sh-kbd" }, "⌘K")),
+          h("button", {
+            type: "button",
+            className: "sh-sb-chip",
+            style: { color: "var(--sh-accent)", fontWeight: 600 },
+            onClick: onJump
+          }, "工作台 →")
+        )
+      );
+    };
+
+    // =====================================================================
+    // 浮层界面中心 / 命令面板（纯 DOM + 键盘导航 + 定制开关 + 色板）
+    // =====================================================================
+    var shCmdIndex = 0;
+    var shCmdItems = [];
+
+    function shExecuteCmdItem(it) {
+      if (!it) return;
+      if (it.kind === "tool") {
+        shMarkTool(it.name, function (ok) { shNotify(ok ? "已标记使用「" + it.name + "」" : "标记失败", ok ? "ok" : "err"); });
+      } else {
+        shInstallSkill(it, null);
+      }
+    }
+
+    function shHighlightCmdRow() {
+      var res = document.getElementById("shenghao-cmd-results");
+      if (!res) return;
+      var rows = res.querySelectorAll(".sh-cmd-row");
+      for (var i = 0; i < rows.length; i++) {
+        if (i === shCmdIndex) {
+          rows[i].classList.add("is-selected");
+          if (rows[i].scrollIntoView) rows[i].scrollIntoView({ block: "nearest" });
+        } else {
+          rows[i].classList.remove("is-selected");
+        }
+      }
+    }
+
+    function shRefreshCommandResults(q) {
+      var res = document.getElementById("shenghao-cmd-results");
+      if (!res) return;
+      var quickWrap = document.getElementById("shenghao-home-quick");
+      q = (q || "").trim().toLowerCase();
+      shCmdIndex = 0;
+      shCmdItems = [];
+      if (!q) {
+        res.innerHTML = "";
+        if (quickWrap) quickWrap.style.display = "block";
+        return;
+      }
+      if (quickWrap) quickWrap.style.display = "none";
+      shLoadCmdData(function (data) {
+        var input = document.getElementById("shenghao-cmd-input");
+        if (input && (input.value || "").trim().toLowerCase() !== q) return;
+        res.innerHTML = "";
+        var items = [];
+        data.tools.forEach(function (t) {
+          if (t.name.toLowerCase().indexOf(q) >= 0 || (t.desc || "").toLowerCase().indexOf(q) >= 0) {
+            items.push({ kind: "tool", name: t.name, desc: t.desc, icon: t.icon });
+          }
+        });
+        data.skills.forEach(function (s) {
+          if ((s.name || "").toLowerCase().indexOf(q) >= 0 || (s.desc || "").toLowerCase().indexOf(q) >= 0) {
+            items.push({ kind: "skill", name: s.name, desc: s.desc, url: s.url, md5: s.md5 });
+          }
+        });
+        if (!items.length) {
+          var empty = document.createElement("div");
+          empty.textContent = "未找到匹配的工具或技能";
+          empty.style.cssText = "color:var(--sh-muted);font-size:12.5px;padding:24px 0;text-align:center;";
+          res.appendChild(empty);
+          return;
+        }
+        shCmdItems = items.slice(0, 40);
+        shCmdItems.forEach(function (it, idx) {
+          var row = document.createElement("div");
+          row.className = "sh-cmd-row" + (idx === 0 ? " is-selected" : "");
+          var badge = document.createElement("span");
+          badge.className = "sh-pill " + (it.kind === "tool" ? "sh-pill-warn" : "sh-pill-info");
+          badge.innerHTML = shSvgHtml(it.kind === "tool" ? "wrench" : "puzzle", 11) + (it.kind === "tool" ? " 工具" : " 技能");
+          var main = document.createElement("span");
+          main.style.cssText = "font-weight:700;font-size:13px;white-space:nowrap;";
+          main.textContent = it.name;
+          var desc = document.createElement("span");
+          desc.style.cssText = "color:var(--sh-muted);font-size:11.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+          desc.textContent = it.desc || "";
+          var act = document.createElement("span");
+          act.style.cssText = "font-size:11.5px;color:var(--sh-accent);font-weight:600;white-space:nowrap;";
+          act.textContent = it.kind === "tool" ? "标记已用 ↵" : "下载注入 ↵";
+          row.appendChild(badge);
+          row.appendChild(main);
+          row.appendChild(desc);
+          row.appendChild(act);
+          row.onmouseenter = function () { shCmdIndex = idx; shHighlightCmdRow(); };
+          row.onclick = function () { shExecuteCmdItem(it); };
+          res.appendChild(row);
+        });
+      });
+    }
+
+    function shBuildHomePane() {
+      var p = document.createElement("div");
+
+      // Spotlight 搜索框
+      var searchCard = document.createElement("div");
+      searchCard.className = "sh-input-wrap";
+      searchCard.style.marginBottom = "12px";
+      var icon = document.createElement("span");
+      icon.className = "sh-input-icon";
+      icon.style.left = "13px";
+      icon.innerHTML = shSvgHtml("search", 16);
+      var cmdInput = document.createElement("input");
+      cmdInput.id = "shenghao-cmd-input";
+      cmdInput.className = "sh-input";
+      cmdInput.placeholder = "搜索 356 款工具 / 2183 个技能…（↑↓ 移动 · Enter 执行）";
+      cmdInput.style.cssText = "padding:11px 14px 11px 38px;font-size:13.5px;border-radius:11px;";
+      searchCard.appendChild(icon);
+      searchCard.appendChild(cmdInput);
+
+      var cmdRes = document.createElement("div");
+      cmdRes.id = "shenghao-cmd-results";
+      cmdRes.className = "sh-scroll";
+      cmdRes.style.cssText = "max-height:310px;overflow-y:auto;";
+
+      var debounce = null;
+      cmdInput.oninput = function () {
+        clearTimeout(debounce);
+        debounce = setTimeout(function () { shRefreshCommandResults(cmdInput.value); }, 140);
+      };
+      cmdInput.onkeydown = function (e) {
+        if (!shCmdItems.length) return;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          shCmdIndex = (shCmdIndex + 1) % shCmdItems.length;
+          shHighlightCmdRow();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          shCmdIndex = (shCmdIndex - 1 + shCmdItems.length) % shCmdItems.length;
+          shHighlightCmdRow();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          shExecuteCmdItem(shCmdItems[shCmdIndex]);
+        }
+      };
+
+      // 空状态快捷入口 + 窗口布局
+      var quickWrap = document.createElement("div");
+      quickWrap.id = "shenghao-home-quick";
+
+      var quickTitle = document.createElement("div");
+      quickTitle.textContent = "快捷入口";
+      quickTitle.style.cssText = "font-size:12px;font-weight:700;color:var(--sh-muted);margin:6px 0 8px;";
+      var quickGrid = document.createElement("div");
+      quickGrid.className = "sh-grid-tools";
+      var qs = [
+        { icon: "shield", label: "打开工作台", sub: "回到主面板破甲状态", fn: function () { try { if (shCtx && shCtx.layout && shCtx.layout.selectPanel) shCtx.layout.selectPanel(PANEL_ID); } catch (e) {} statusTabBus.emit(); shCloseWorkspace(); } },
+        { icon: "toolbox", label: "展开右侧工具栏", sub: "快速标记已用渗透工具", fn: function () { try { mountToolRailDom(); } catch (e) {} var r = document.getElementById("shenghao-tool-rail"); if (r) { var trig = r.querySelector(".sh-rail-trigger"); if (trig) trig.click(); } shCloseWorkspace(); } },
+        { icon: "moon", label: "切换明暗主题", sub: "在浅色与深色模式间切换", fn: function () { shToggleDark(); } },
+        { icon: "code", label: "剪贴板 → 代码块", sub: "包装为 Markdown 代码引用", fn: shClipboardToCodeRef },
+        { icon: "share", label: "导出分享配置", sub: "复制并下载 JSON 配置", fn: shShareConfig },
+        { icon: "panelLeft", label: "折叠/展开侧栏", sub: "释放更多对话区域空间", fn: function () { shToggleSidebar(); } }
+      ];
+      qs.forEach(function (q) {
+        var card = document.createElement("div");
+        card.className = "sh-card sh-card-interactive";
+        card.style.cssText = "padding:11px 12px;display:flex;align-items:center;gap:10px;";
+        card.innerHTML = '<span class="sh-icon-box" style="width:32px;height:32px;">' + shSvgHtml(q.icon, 15) + '</span>' +
+          '<div style="min-width:0;"><div style="font-weight:700;font-size:12.5px;color:var(--sh-fg);">' + q.label + '</div>' +
+          '<div style="font-size:11px;color:var(--sh-muted);">' + q.sub + '</div></div>';
+        card.onclick = q.fn;
+        quickGrid.appendChild(card);
+      });
+
+      var layTitle = document.createElement("div");
+      layTitle.textContent = "浮层窗口尺寸";
+      layTitle.style.cssText = "font-size:12px;font-weight:700;color:var(--sh-muted);margin:18px 0 8px;";
+      var laySeg = document.createElement("div");
+      laySeg.id = "shenghao-layout-seg";
+      laySeg.className = "sh-seg";
+      [["compact", "紧凑 (660px)"], ["comfortable", "舒适 (860px)"], ["wide", "宽屏 (1080px)"]].forEach(function (o) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "sh-seg-btn";
+        b.setAttribute("data-layout", o[0]);
+        b.textContent = o[1];
+        b.onclick = function () {
+          var c = shLoadSettings();
+          c.layout = o[0];
+          shSaveSettings(c);
+          shLog("布局", o[1]);
+          shNotify("窗口尺寸已切换为「" + o[1] + "」", "ok", 1600);
+          shApplyLayout();
+          renderWsControls();
+        };
+        laySeg.appendChild(b);
+      });
+
+      quickWrap.appendChild(quickTitle);
+      quickWrap.appendChild(quickGrid);
+      quickWrap.appendChild(layTitle);
+      quickWrap.appendChild(laySeg);
+
+      p.appendChild(searchCard);
+      p.appendChild(cmdRes);
+      p.appendChild(quickWrap);
+      return p;
+    }
+
+    function shBuildTemplatePane() {
+      var p = document.createElement("div");
+      var tip = document.createElement("div");
+      tip.textContent = "预置专业安全工程会话模板，点击卡片即可一键填入当前对话输入框。";
+      tip.style.cssText = "color:var(--sh-muted);font-size:12px;margin-bottom:12px;";
+      p.appendChild(tip);
+      var grid = document.createElement("div");
+      grid.className = "sh-grid-2";
+      shTemplates.forEach(function (t) {
+        var card = document.createElement("div");
+        card.className = "sh-card sh-card-interactive";
+        card.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+        var top = document.createElement("div");
+        top.style.cssText = "display:flex;align-items:center;gap:10px;";
+        top.innerHTML = '<span class="sh-icon-box" style="width:32px;height:32px;">' + shSvgHtml(t.icon || "template", 15) + '</span>' +
+          '<div style="min-width:0;flex:1;"><div style="font-weight:700;font-size:13px;">' + t.name + '</div>' +
+          '<div style="font-size:11px;color:var(--sh-muted);">' + t.desc + '</div></div>';
+        var pre = document.createElement("pre");
+        pre.className = "sh-pre";
+        pre.style.cssText = "font-size:11px;padding:8px 10px;max-height:92px;overflow:hidden;color:var(--sh-muted);";
+        pre.textContent = t.text;
+        var foot = document.createElement("div");
+        foot.style.cssText = "display:flex;justify-content:flex-end;font-size:11.5px;font-weight:600;color:var(--sh-accent);";
+        foot.innerHTML = '<span>一键填入 →</span>';
+        card.appendChild(top);
+        card.appendChild(pre);
+        card.appendChild(foot);
+        card.onclick = function () { shUseTemplate(t); };
+        grid.appendChild(card);
+      });
+      p.appendChild(grid);
+      return p;
+    }
+
+    function shRenderHistory(list) {
+      var arr = shGetJSON(shHistoryKey, []);
+      list.innerHTML = "";
+      if (!arr.length) {
+        var e = document.createElement("div");
+        e.className = "sh-card";
+        e.textContent = "暂无操作记录";
+        e.style.cssText = "color:var(--sh-muted);font-size:12.5px;text-align:center;padding:28px;";
+        list.appendChild(e);
+        return;
+      }
+      var wrap = document.createElement("div");
+      wrap.className = "sh-set-group";
+      arr.slice(0, 80).forEach(function (h) {
+        var row = document.createElement("div");
+        row.className = "sh-set-row";
+        row.style.cssText = "justify-content:flex-start;gap:10px;padding:8px 0;font-size:12px;";
+        var d = new Date(h.t);
+        var time = document.createElement("span");
+        time.className = "sh-pill";
+        time.style.fontFamily = "var(--sh-mono)";
+        time.textContent = [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return (n < 10 ? "0" : "") + n; }).join(":");
+        var act = document.createElement("span");
+        act.className = "sh-pill sh-pill-accent";
+        act.textContent = h.a;
+        var det = document.createElement("span");
+        det.textContent = h.d || "—";
+        det.style.cssText = "color:var(--sh-muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+        row.appendChild(time);
+        row.appendChild(act);
+        row.appendChild(det);
+        wrap.appendChild(row);
+      });
+      list.appendChild(wrap);
+    }
+
+    function shBuildHistoryPane() {
+      var p = document.createElement("div");
+      var bar = document.createElement("div");
+      bar.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;";
+      var t = document.createElement("div");
+      t.textContent = "近期操作时间线";
+      t.style.cssText = "font-weight:700;font-size:13px;";
+      var clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "sh-btn sh-btn-danger sh-btn-sm";
+      clear.innerHTML = shSvgHtml("trash", 12) + " 清空记录";
+      clear.onclick = function () { shClearHistory(); renderWsControls(); shNotify("操作历史已清空", "ok", 1600); };
+      bar.appendChild(t);
+      bar.appendChild(clear);
+      p.appendChild(bar);
+      var list = document.createElement("div");
+      list.id = "shenghao-history-list";
+      p.appendChild(list);
+      shRenderHistory(list);
+      return p;
+    }
+
+    function shBuildSharePane() {
+      var p = document.createElement("div");
+      p.style.cssText = "display:flex;flex-direction:column;gap:12px;";
+
+      var exportCard = document.createElement("div");
+      exportCard.className = "sh-card";
+      exportCard.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;";
+      exportCard.innerHTML = '<div><div style="font-weight:700;font-size:13.5px;">导出当前配置</div>' +
+        '<div style="font-size:12px;color:var(--sh-muted);margin-top:2px;">将界面偏好、主题色与操作记录打包为 JSON，复制到剪贴板并自动下载。</div></div>';
+      var exportBtn = document.createElement("button");
+      exportBtn.type = "button";
+      exportBtn.className = "sh-btn sh-btn-primary";
+      exportBtn.innerHTML = shSvgHtml("download", 13) + " 复制并下载 JSON";
+      exportBtn.onclick = shShareConfig;
+      exportCard.appendChild(exportBtn);
+
+      var importCard = document.createElement("div");
+      importCard.className = "sh-card";
+      importCard.style.cssText = "display:flex;flex-direction:column;gap:10px;";
+      importCard.innerHTML = '<div style="font-weight:700;font-size:13.5px;">导入配置 JSON</div>';
+      var ta = document.createElement("textarea");
+      ta.className = "sh-textarea";
+      ta.rows = 8;
+      ta.placeholder = "在此粘贴 shenghao-config.json 的完整内容…";
+      var importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "sh-btn sh-btn-soft";
+      importBtn.style.alignSelf = "flex-start";
+      importBtn.innerHTML = shSvgHtml("upload", 13) + " 导入并应用";
+      importBtn.onclick = function () { shImportConfig(ta.value); };
+      importCard.appendChild(ta);
+      importCard.appendChild(importBtn);
+
+      p.appendChild(exportCard);
+      p.appendChild(importCard);
+      return p;
+    }
+
+    function shMakeSwitchRow(label, desc, checked, onChange) {
+      var row = document.createElement("div");
+      row.className = "sh-set-row";
+      var left = document.createElement("div");
+      left.style.cssText = "flex:1;min-width:0;";
+      var nm = document.createElement("div");
+      nm.textContent = label;
+      nm.style.cssText = "font-size:13px;font-weight:600;color:var(--sh-fg);";
+      left.appendChild(nm);
+      if (desc) {
+        var dc = document.createElement("div");
+        dc.textContent = desc;
+        dc.style.cssText = "font-size:11.5px;color:var(--sh-muted);margin-top:2px;";
+        left.appendChild(dc);
+      }
+      var sw = document.createElement("label");
+      sw.className = "sh-switch";
+      var chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = !!checked;
+      chk.onchange = function () { onChange(chk.checked); };
+      var track = document.createElement("span");
+      track.className = "sh-switch-track";
+      var thumb = document.createElement("span");
+      thumb.className = "sh-switch-thumb";
+      track.appendChild(thumb);
+      sw.appendChild(chk);
+      sw.appendChild(track);
+      row.appendChild(left);
+      row.appendChild(sw);
+      return { row: row, input: chk };
+    }
+
+    function shBuildSettingsPane() {
+      var p = document.createElement("div");
+      var s = shLoadSettings();
+
+      function groupLabel(text) {
+        var el = document.createElement("div");
+        el.textContent = text;
+        el.style.cssText = "font-size:11.5px;font-weight:700;color:var(--sh-muted);margin:2px 0 6px 2px;letter-spacing:0.02em;";
+        return el;
+      }
+
+      // 分组 1：外观与主题
+      p.appendChild(groupLabel("外观与主题"));
+      var g1 = document.createElement("div");
+      g1.className = "sh-set-group";
+      var darkSwitch = shMakeSwitchRow("深色模式", "默认自动跟随宿主主题，切换后将保持手动偏好", s.dark, function (val) {
+        var c = shLoadSettings();
+        c.dark = val;
+        c.darkManual = true;
+        shSaveSettings(c);
+        shApplyTheme();
+        renderWsControls();
+      });
+      darkSwitch.input.id = "sh-set-dark";
+      g1.appendChild(darkSwitch.row);
+
+      var accentRow = document.createElement("div");
+      accentRow.className = "sh-set-row";
+      var accentLeft = document.createElement("div");
+      accentLeft.innerHTML = '<div style="font-size:13px;font-weight:600;color:var(--sh-fg);">主题强调色</div>' +
+        '<div style="font-size:11.5px;color:var(--sh-muted);margin-top:2px;">统一作用于主面板、工具栏、状态栏与浮层</div>';
+      var swatchWrap = document.createElement("div");
+      swatchWrap.id = "sh-accent-swatches";
+      swatchWrap.style.cssText = "display:flex;align-items:center;gap:7px;flex-wrap:wrap;";
+      ACCENT_PRESETS.forEach(function (pr) {
+        var sw = document.createElement("button");
+        sw.type = "button";
+        sw.className = "sh-swatch" + ((s.accent || DEFAULT_ACCENT).toLowerCase() === pr.color ? " is-active" : "");
+        sw.style.background = pr.color;
+        sw.title = pr.name + " " + pr.color;
+        sw.setAttribute("data-color", pr.color);
+        sw.onclick = function () {
+          var c = shLoadSettings();
+          c.accent = pr.color;
+          shSaveSettings(c);
+          shApplyTheme();
+          renderWsControls();
+        };
+        swatchWrap.appendChild(sw);
+      });
+      var accentInput = document.createElement("input");
+      accentInput.type = "color";
+      accentInput.id = "sh-set-accent-picker";
+      accentInput.value = s.accent || DEFAULT_ACCENT;
+      accentInput.title = "自定义颜色";
+      accentInput.style.cssText = "width:26px;height:26px;border:1px solid var(--sh-border-strong);border-radius:50%;cursor:pointer;padding:0;background:none;overflow:hidden;";
+      accentInput.oninput = function () {
+        var c = shLoadSettings();
+        c.accent = accentInput.value;
+        shSaveSettings(c);
+        shApplyTheme();
+        renderWsControls();
+      };
+      swatchWrap.appendChild(accentInput);
+      accentRow.appendChild(accentLeft);
+      accentRow.appendChild(swatchWrap);
+      g1.appendChild(accentRow);
+      p.appendChild(g1);
+
+      // 分组 2：快捷与交互
+      p.appendChild(groupLabel("快捷与交互"));
+      var g2 = document.createElement("div");
+      g2.className = "sh-set-group";
+      [
+        ["shortcuts", "全局快捷键", "Ctrl+Shift+S 打开界面中心，Ctrl+K 快速命令面板"],
+        ["contextMenu", "右键快捷菜单", "输入框内自动保留系统菜单；按住 Shift 亦可临时跳过"],
+        ["notify", "通知提醒 Toast", "破甲状态变化、云端库更新与操作反馈"],
+        ["sidebarCollapsed", "折叠左侧栏", "隐藏 DSH 宿主左侧导航以扩大对话视野"]
+      ].forEach(function (it) {
+        g2.appendChild(shMakeSwitchRow(it[1], it[2], s[it[0]], function (val) {
+          var c = shLoadSettings();
+          c[it[0]] = val;
+          shSaveSettings(c);
+          shApplySidebar();
+        }).row);
+      });
+      p.appendChild(g2);
+
+      // 分组 3：状态栏显示项
+      p.appendChild(groupLabel("底部状态栏显示项"));
+      var g3 = document.createElement("div");
+      g3.className = "sh-set-group";
+      [["version", "插件版本"], ["markers", "判词表版本"], ["tools", "已用工具计数"], ["theme", "主题切换按钮"]].forEach(function (d) {
+        g3.appendChild(shMakeSwitchRow(d[1], "", s.statusbar[d[0]], function (val) {
+          var c = shLoadSettings();
+          c.statusbar[d[0]] = val;
+          shSaveSettings(c);
+        }).row);
+      });
+      p.appendChild(g3);
+
+      return p;
+    }
+
+    function shBuildWorkspace() {
+      var existing = document.getElementById("shenghao-workspace");
+      if (existing) return existing;
+      shEnsureBaseCss();
+      var s = shLoadSettings();
+
+      var overlay = document.createElement("div");
+      overlay.id = "shenghao-workspace";
+      overlay.className = "sh-ws";
+
+      var box = document.createElement("div");
+      box.className = "sh-ws-box";
+
+      var head = document.createElement("div");
+      head.className = "sh-ws-head";
+      var brand = document.createElement("span");
+      brand.className = "sh-brand-icon";
+      brand.style.cssText = "width:28px;height:28px;border-radius:8px;";
+      brand.innerHTML = shSvgHtml("shield", 15);
+      var title = document.createElement("div");
+      title.textContent = "生蚝界面中心";
+      title.style.cssText = "font-weight:700;font-size:14.5px;flex:1;";
+      var darkBtn = document.createElement("button");
+      darkBtn.type = "button";
+      darkBtn.className = "sh-btn sh-btn-icon";
+      darkBtn.title = "切换深色 / 浅色模式";
+      darkBtn.innerHTML = shSvgHtml(s.dark ? "sun" : "moon", 15);
+      darkBtn.onclick = function () { shToggleDark(); };
+      var closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "sh-btn sh-btn-ghost sh-btn-icon";
+      closeBtn.title = "关闭 (Esc)";
+      closeBtn.innerHTML = shSvgHtml("close", 16);
+      closeBtn.onclick = function () { shCloseWorkspace(); };
+      head.appendChild(brand);
+      head.appendChild(title);
+      head.appendChild(darkBtn);
+      head.appendChild(closeBtn);
+
+      var tabs = document.createElement("div");
+      tabs.className = "sh-ws-tabs";
+      var tabDefs = [
+        { id: "home", icon: "command", label: "命令面板" },
+        { id: "tpl", icon: "template", label: "会话模板" },
+        { id: "hist", icon: "history", label: "操作历史" },
+        { id: "share", icon: "share", label: "配置分享" },
+        { id: "set", icon: "sliders", label: "界面设置" }
+      ];
+      var tabBtns = {};
+      tabDefs.forEach(function (t) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "sh-ws-tab";
+        b.innerHTML = shSvgHtml(t.icon, 13) + "<span>" + t.label + "</span>";
+        b.onclick = function () { shSwitchWsTab(t.id); };
+        tabBtns[t.id] = b;
+        tabs.appendChild(b);
+      });
+
+      var body = document.createElement("div");
+      body.className = "sh-ws-body sh-scroll";
+
+      var panes = {};
+      panes.home = shBuildHomePane();
+      panes.tpl = shBuildTemplatePane();
+      panes.hist = shBuildHistoryPane();
+      panes.share = shBuildSharePane();
+      panes.set = shBuildSettingsPane();
+      for (var k in panes) { panes[k].style.display = "none"; body.appendChild(panes[k]); }
+
+      box.appendChild(head);
+      box.appendChild(tabs);
+      box.appendChild(body);
+      overlay.appendChild(box);
+      overlay.addEventListener("mousedown", function (e) { if (e.target === overlay) shCloseWorkspace(); });
+      document.body.appendChild(overlay);
+
+      overlay._box = box;
+      overlay._panes = panes;
+      overlay._tabBtns = tabBtns;
+      overlay._darkBtn = darkBtn;
+
+      shApplyLayout();
+      return overlay;
+    }
+
+    function shSwitchWsTab(id) {
+      shWsTab = id;
+      var ws = document.getElementById("shenghao-workspace");
+      if (!ws) return;
+      var panes = ws._panes;
+      var tabBtns = ws._tabBtns;
+      for (var k in panes) { if (panes[k]) panes[k].style.display = (k === id) ? "block" : "none"; }
+      for (var k2 in tabBtns) {
+        if (tabBtns[k2]) tabBtns[k2].className = "sh-ws-tab" + (k2 === id ? " is-active" : "");
+      }
+      if (id === "home") {
+        var inp = document.getElementById("shenghao-cmd-input");
+        shRefreshCommandResults(inp ? inp.value : "");
+      }
+    }
+
+    function shApplyLayout() {
+      var s = shLoadSettings();
+      var ws = document.getElementById("shenghao-workspace");
+      if (!ws || !ws._box) return;
+      var box = ws._box;
+      if (s.layout === "compact") { box.style.width = "660px"; box.style.height = "500px"; }
+      else if (s.layout === "wide") { box.style.width = "1080px"; box.style.height = "650px"; }
+      else { box.style.width = "860px"; box.style.height = "590px"; }
+    }
+
+    function renderWsControls() {
+      var ws = document.getElementById("shenghao-workspace");
+      if (!ws) return;
+      var s = shLoadSettings();
+      if (ws._darkBtn) ws._darkBtn.innerHTML = shSvgHtml(s.dark ? "sun" : "moon", 15);
+      var darkChk = document.getElementById("sh-set-dark");
+      if (darkChk) darkChk.checked = !!s.dark;
+      var picker = document.getElementById("sh-set-accent-picker");
+      if (picker) picker.value = s.accent || DEFAULT_ACCENT;
+      var swWrap = document.getElementById("sh-accent-swatches");
+      if (swWrap) {
+        var sws = swWrap.querySelectorAll(".sh-swatch");
+        for (var i = 0; i < sws.length; i++) {
+          var dc = (sws[i].getAttribute("data-color") || "").toLowerCase();
+          sws[i].className = "sh-swatch" + (dc === (s.accent || DEFAULT_ACCENT).toLowerCase() ? " is-active" : "");
+        }
+      }
+      var laySeg = document.getElementById("shenghao-layout-seg");
+      if (laySeg) {
+        var lbs = laySeg.querySelectorAll(".sh-seg-btn");
+        for (var j = 0; j < lbs.length; j++) {
+          lbs[j].className = "sh-seg-btn" + (lbs[j].getAttribute("data-layout") === (s.layout || "comfortable") ? " is-active" : "");
+        }
+      }
+      var hist = document.getElementById("shenghao-history-list");
+      if (hist) shRenderHistory(hist);
+    }
+
+    function shOpenWorkspace(tab) {
+      var ws = shBuildWorkspace();
+      ws.style.display = "flex";
+      shSwitchWsTab(tab || "home");
+      renderWsControls();
+      shLog("打开工作台", tab || "home");
+      setTimeout(function () {
+        if ((tab || "home") === "home") {
+          var i = document.getElementById("shenghao-cmd-input");
+          if (i) i.focus();
+        }
+      }, 40);
+    }
+    function shCloseWorkspace() {
+      var ws = document.getElementById("shenghao-workspace");
+      if (ws) ws.style.display = "none";
+    }
+
+    // ---- 快捷键 ----
+    function shBindShortcuts() {
+      document.addEventListener("keydown", function (e) {
+        var s = shLoadSettings();
+        if (s.shortcuts === false) return;
+        var mod = e.ctrlKey || e.metaKey;
+        if (mod && e.shiftKey && (e.key === "S" || e.key === "s" || e.code === "KeyS")) {
+          e.preventDefault();
+          shOpenWorkspace("home");
+        } else if (mod && (e.key === "k" || e.key === "K" || e.code === "KeyK")) {
+          e.preventDefault();
+          shOpenWorkspace("home");
+          var i = document.getElementById("shenghao-cmd-input");
+          if (i) setTimeout(function () { i.focus(); }, 60);
+        } else if (e.key === "Escape") {
+          shCloseWorkspace();
+          shCloseMenu();
+        }
+      }, true);
+    }
+
+    // ---- 右键菜单（已修复分割线 bug + 跳过输入框保留原生复制粘贴）----
+    function shCloseMenu() {
+      if (shMenuEl) { try { shMenuEl.remove(); } catch (e) {} shMenuEl = null; }
+    }
+    function shShowMenu(x, y) {
+      shCloseMenu();
+      shEnsureBaseCss();
+      var s = shLoadSettings();
+      var menu = document.createElement("div");
+      menu.className = "sh-menu";
+      var items = [
+        { icon: "shield", label: "打开界面中心", kbd: "⌃⇧S", fn: function () { shOpenWorkspace("home"); } },
+        { icon: "command", label: "命令面板", kbd: "⌃K", fn: function () { shOpenWorkspace("home"); var i = document.getElementById("shenghao-cmd-input"); if (i) setTimeout(function () { i.focus(); }, 60); } },
+        { icon: s.dark ? "sun" : "moon", label: s.dark ? "切换到浅色模式" : "切换到深色模式", kbd: "", fn: function () { shToggleDark(); } },
+        { icon: "code", label: "复制选中为代码块", kbd: "", fn: shCopySelectionAsCode },
+        { icon: "share", label: "导出分享配置", kbd: "", fn: shShareConfig },
+        "sep",
+        { icon: "mouse", label: "下次使用系统菜单", kbd: "⇧右键", fn: function () { shSkipNextContextMenu = true; shNotify("下一次右键将使用系统菜单", null, 2000); } }
+      ];
+      items.forEach(function (it) {
+        if (it === "sep" || (Array.isArray(it) && it[0] === "sep")) {
+          var sp = document.createElement("div");
+          sp.className = "sh-menu-sep";
+          menu.appendChild(sp);
+          return;
+        }
+        var row = document.createElement("div");
+        row.className = "sh-menu-item";
+        row.innerHTML = shSvgHtml(it.icon, 14) + "<span>" + it.label + "</span>" +
+          (it.kbd ? '<span class="sh-menu-right">' + it.kbd + "</span>" : "");
+        row.onclick = function () { shCloseMenu(); it.fn(); };
+        menu.appendChild(row);
+      });
+      menu.style.left = x + "px";
+      menu.style.top = y + "px";
+      document.body.appendChild(menu);
+      // 挂载后根据实际尺寸做视口夹紧
+      var mw = menu.offsetWidth || 214;
+      var mh = menu.offsetHeight || 220;
+      var vw = window.innerWidth || 1280;
+      var vh = window.innerHeight || 720;
+      if (x + mw > vw - 8) menu.style.left = Math.max(8, vw - mw - 8) + "px";
+      if (y + mh > vh - 8) menu.style.top = Math.max(8, vh - mh - 8) + "px";
+      shMenuEl = menu;
+      setTimeout(function () {
+        var close = function (ev) { if (shMenuEl && !shMenuEl.contains(ev.target)) shCloseMenu(); };
+        document.addEventListener("mousedown", close, { once: true });
+      }, 0);
+    }
+    function shIsEditableTarget(target) {
+      var el = target;
+      while (el && el.nodeType === 1) {
+        var tag = (el.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select") return true;
+        if (el.isContentEditable || (el.getAttribute && el.getAttribute("contenteditable") === "true")) return true;
+        el = el.parentNode;
+      }
+      return false;
+    }
+    function shBindContextMenu() {
+      document.addEventListener("contextmenu", function (e) {
+        var s = shLoadSettings();
+        if (s.contextMenu === false) return;
+        if (e.shiftKey) return;
+        if (shIsEditableTarget(e.target)) return;
+        if (shSkipNextContextMenu) { shSkipNextContextMenu = false; return; }
+        e.preventDefault();
+        shShowMenu(e.clientX, e.clientY);
+      }, true);
+    }
+
+    function mountShenghaoAdvancedUI(ctx) {
+      if (mountShenghaoAdvancedUI._on) return;
+      mountShenghaoAdvancedUI._on = true;
+      shCtx = ctx || null;
+      shEnsureBaseCss();
+      shDetectHostTheme();
+      shBindShortcuts();
+      shBindContextMenu();
+      shWatchArmorStatus();
+      shWatchCatalogUpdates();
+      shApplySidebar();
+    }
+
+    // =====================================================================
+    // Slot 注册（保持原有全部 5 个契约 slot，状态栏合并为单个 UnifiedStatusBar）
+    // =====================================================================
+    try {
+      var injectPanellist = function (ctx) {
+        ctx.slots.inject("sidebar.panellist", function () {
+          return ctx.slots.register(
+            { name: "sidebar.panellist", id: PANEL_ID, order: 55, label: function () { return TAB_LABEL; } },
+            function () {
+              return h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+                h("path", { d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" }),
+                h("path", { d: "m9 12 2 2 4-4" })
+              );
+            }
+          );
+        });
+      };
+    } catch (e) {}
+
+    try {
+      var injectMain = function (ctx) {
+        ctx.slots.inject("main", function () {
+          return ctx.slots.register({ name: "main", key: PANEL_ID }, function (props) {
+            return h(WorkbenchPanel, props);
+          });
+        });
+      };
+    } catch (e) {}
+
+    try {
+      var injectDock = function (ctx) {
+        ctx.slots.inject("conversation.input.dock", function () {
+          return ctx.slots.register(
+            { name: "conversation.input.dock", id: "shenghao-v4pro-dock", order: 50 },
+            ArmorBadge
+          );
+        });
+      };
+    } catch (e) {}
 
     function apply(ctx) {
       try { injectPanellist(ctx); } catch (e) {}
       try { injectMain(ctx); } catch (e) {}
       try { injectDock(ctx); } catch (e) {}
-      // 右侧常驻工具栏：纯 DOM 注入（不依赖 react-dom/slot，直接 append 到 body，固定定位右侧）
       try { mountToolRailDom(); } catch (e) { console.error("[shenghao-v4pro] 工具栏注入失败:", e); }
-      // 状态栏投影（shell.bottom）：整行常驻破甲状态指示，点击跳转到破甲状态标签
+      try { mountShenghaoAdvancedUI(ctx); } catch (e) { console.error("[shenghao-v4pro] 高级界面功能注入失败:", e); }
+      // 单行统一状态栏（shell.bottom）
       try {
         ctx.slots.inject("shell.bottom", function () {
           return ctx.slots.register({ name: "shell.bottom" }, function () {
-            return react.createElement(ArmorStatusBar, { onJump: function () {
-              statusTabBus.emit();
-              try { if (ctx.layout && typeof ctx.layout.selectPanel === "function") ctx.layout.selectPanel(PANEL_ID); } catch (e) {}
-            } });
+            return h(UnifiedStatusBar, {
+              onJump: function () {
+                statusTabBus.emit();
+                try { if (ctx.layout && typeof ctx.layout.selectPanel === "function") ctx.layout.selectPanel(PANEL_ID); } catch (e) {}
+              }
+            });
           });
         });
       } catch (e) {}
