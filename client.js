@@ -3696,7 +3696,7 @@ window.__ModuleLoader__.load({
     };
     var SH_RADIAL_R_OUTER = 100;   // 圆盘外半径（缩小）
     var SH_RADIAL_R_INNER = 22;    // 中心圈半径（圈内=不选中任何扇区，松手无操作）
-    var SH_RADIAL_LONG_PRESS = 300; // 长按阈值 ms
+    var SH_RADIAL_LONG_PRESS = 0;   // 0 延迟：右键按下立即弹圆盘
 
     function shRadialItems() {
       var s = shLoadSettings();
