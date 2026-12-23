@@ -3694,16 +3694,18 @@ window.__ModuleLoader__.load({
       pressed: false     // 右键是否按下中
     };
     var SH_RADIAL_R_OUTER = 130;   // 圆盘外半径
-    var SH_RADIAL_R_INNER = 24;    // 中心圈半径（指针在这圈内=取消）
+    var SH_RADIAL_R_INNER = 24;    // 中心圈半径（圈内=不选中任何扇区，松手无操作）
     var SH_RADIAL_LONG_PRESS = 300; // 长按阈值 ms
 
     function shRadialItems() {
       var s = shLoadSettings();
+      // 9 扇区：8 功能 + 1 专门「取消」扇区（正下方）
       return [
         { icon: "undo", label: "撤回重编", fn: function () { shRadialDoRewind(); } },
         { icon: "refresh", label: "自检状态", fn: function () { shRadialDoSelfcheck(); } },
         { icon: "code", label: "复制代码块", fn: shCopySelectionAsCode },
         { icon: "copy", label: "复制选中", fn: function () { try { var t = ""; var sel = window.getSelection(); t = sel ? sel.toString() : ""; if (t) { shCopyText(t, "已复制"); } else { shNotify("未选中文本", "warn"); } } catch (e) {} } },
+        { icon: "close", label: "取消", fn: null },   // 专门取消扇区（正下方）
         { icon: "command", label: "命令面板", fn: function () { shOpenWorkspace("home"); var i = document.getElementById("shenghao-cmd-input"); if (i) setTimeout(function () { i.focus(); }, 60); } },
         { icon: s.dark ? "sun" : "moon", label: s.dark ? "浅色" : "深色", fn: function () { shToggleDark(); } },
         { icon: "history", label: "清空历史", fn: function () { shClearHistory(); shNotify("历史记录已清空", "ok"); } },
@@ -3780,18 +3782,29 @@ window.__ModuleLoader__.load({
       for (var i = 0; i < n; i++) {
         var a0 = i * step, a1 = (i + 1) * step;
         var hl = (i === over);
+        var isCancel = (st.items[i].fn === null); // 取消扇区
+        var fill = isCancel
+          ? (hl ? "rgba(239,68,68,0.26)" : "rgba(239,68,68,0.10)")
+          : (hl ? "rgba(16,185,129,0.24)" : "rgba(148,163,184,0.10)");
+        var stroke = isCancel
+          ? (hl ? "rgba(239,68,68,0.70)" : "rgba(239,68,68,0.28)")
+          : (hl ? "rgba(16,185,129,0.65)" : "rgba(148,163,184,0.22)");
+        var txtFill = isCancel
+          ? (hl ? "#ef4444" : "rgba(239,68,68,0.75)")
+          : (hl ? "#10b981" : "var(--sh-fg)");
         var d = shRadialSectorPath(cx, cy, SH_RADIAL_R_INNER, SH_RADIAL_R_OUTER, a0, a1);
-        el("path", { d: d, fill: hl ? "rgba(16,185,129,0.24)" : "rgba(148,163,184,0.10)", stroke: hl ? "rgba(16,185,129,0.65)" : "rgba(148,163,184,0.22)", "stroke-width": hl ? 1.6 : 1 }, "sh-radial-sector");
+        el("path", { d: d, fill: fill, stroke: stroke, "stroke-width": hl ? 1.6 : 1 }, "sh-radial-sector");
         var am = (a0 + a1) / 2 - 90;
         var tr = (SH_RADIAL_R_INNER + SH_RADIAL_R_OUTER) / 2;
         var tx = cx + tr * Math.cos(am * Math.PI / 180);
         var ty = cy + tr * Math.sin(am * Math.PI / 180);
-        el("text", { x: tx, y: ty - 2, "text-anchor": "middle", "font-size": 12.5, "font-weight": 700, fill: hl ? "#10b981" : "var(--sh-fg)", "font-family": "var(--sh-font)" }, "sh-radial-txt").textContent = st.items[i].label;
+        el("text", { x: tx, y: ty - 2, "text-anchor": "middle", "font-size": 12.5, "font-weight": 700, fill: txtFill, "font-family": "var(--sh-font)" }, "sh-radial-txt").textContent = st.items[i].label;
       }
-      // 中心圆 + 当前悬停项名（无悬停时显示"取消"）
+      // 中心圆 + 当前悬停项名（无悬停时空白）
       el("circle", { cx: cx, cy: cy, r: SH_RADIAL_R_INNER, fill: "var(--sh-glass)", stroke: "var(--sh-border-strong)", "stroke-width": 1 });
-      var centerLabel = (over >= 0 && over < n) ? st.items[over].label : "取消";
-      el("text", { x: cx, y: cy + 4, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: (over >= 0) ? "#10b981" : "var(--sh-muted)", "font-family": "var(--sh-font)" }, "sh-radial-center-label").textContent = centerLabel;
+      var centerLabel = (over >= 0 && over < n) ? st.items[over].label : "";
+      var centerColor = (over >= 0 && over < n && st.items[over].fn === null) ? "#ef4444" : ((over >= 0) ? "#10b981" : "var(--sh-muted)");
+      el("text", { x: cx, y: cy + 4, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: centerColor, "font-family": "var(--sh-font)" }, "sh-radial-center-label").textContent = centerLabel;
     }
 
     function shRadialShow(x, y) {
@@ -3814,12 +3827,12 @@ window.__ModuleLoader__.load({
       shRadialRender(-1);
     }
 
-    // 命中判定：纯角度。指针在中心圈内=取消(-1)，圈外=按角度落扇区(0..n-1)
+    // 命中判定：纯角度。指针在中心圈内=-1（未选中，松手无操作），圈外=按角度落扇区(0..n-1)
     function shRadialHit(x, y) {
       var st = shRadialState;
       var dx = x - st.cx, dy = y - st.cy;
       var dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < SH_RADIAL_R_INNER) return -1;         // 中心圈内 = 取消
+      if (dist < SH_RADIAL_R_INNER) return -1;         // 中心圈内 = 未选中（松手无操作）
       var ang = Math.atan2(dy, dx) * 180 / Math.PI;
       ang = (ang + 90 + 360) % 360;
       var n = st.items.length;
@@ -3830,11 +3843,11 @@ window.__ModuleLoader__.load({
 
     function shRadialCommit(x, y) {
       var st = shRadialState;
-      var idx = shRadialHit(x, y);   // 松手位置：中心圈内=取消，否则选该扇区
+      var idx = shRadialHit(x, y);   // 松手位置：中心圈内=无操作，否则选该扇区
       shRadialClose();               // 松手即消失
       if (idx < 0 || idx >= st.items.length) return;
       var it = st.items[idx];
-      if (it && it.fn) setTimeout(function () { it.fn(); }, 0);
+      if (it && it.fn) setTimeout(function () { it.fn(); }, 0); // 取消扇区 fn=null，直接无操作
     }
 
     function shBindContextMenu() {
