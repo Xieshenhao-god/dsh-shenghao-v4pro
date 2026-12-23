@@ -4370,6 +4370,9 @@ export function apply(ctx, config) {
   // 10.6 I 组：实用小工具集 10 个（v1.5 落地）
   registerShenghaoGroupI(ctx);
 
+  // 10.7 J 组：插件版本检查 + 线上更新（v1.7 落地）
+  registerShenghaoGroupJ(ctx);
+
   // 11. 判词表落盘：启动时读回持久化的学习型拒绝片段（命中新拒绝时由 shenghaoLearnRefusal 内部写盘，重启不丢）
   try { gLoadLearnedRefusals(); } catch (e) {}
 
@@ -9314,6 +9317,160 @@ function registerShenghaoGroupI(ctx) {
   try { ctx.tools.register(shenghaoLogAnalysisTool); } catch (e) {}
   try { ctx.tools.register(shenghaoReportDiffTool); } catch (e) {}
   try { ctx.tools.register(shenghaoWordlistGenTool); } catch (e) {}
+}
+
+// ============================================================================
+// J 组 · 插件版本检查 + 线上更新（v1.7 落地）
+// 1. 启动时自动检查 GitHub Releases 最新版本
+// 2. shenghao_check_update 工具 + /shenghao/update-check 路由
+// 3. 前端启动时拉取，有新版弹通知
+// ============================================================================
+
+// 当前插件版本（从 package.json 读）
+function readPackageVersion() {
+  try {
+    const pj = path.join(hereDir(), "package.json");
+    const raw = JSON.parse(fs.readFileSync(pj, "utf8"));
+    return String(raw.version || "0.0.0").trim();
+  } catch (e) {
+    return "0.0.0";
+  }
+}
+const SHENGHAO_VERSION = readPackageVersion();
+
+// 版本源：GitHub Releases（主）+ shenhaox.com（兜底，与规则同域名）
+const UPDATE_SOURCES = [
+  "https://api.github.com/repos/Xieshenhao-god/dsh-shenghao-v4pro/releases/latest",
+  "https://shenhaox.com/dsh/shenghao-version.json",
+];
+const UPDATE_TIMEOUT_MS = 8000;
+const UPDATE_CACHE_TTL_MS = 600000; // 10 分钟内不重复请求
+
+let _updateCache = null;     // { latest, url, notes, checkedAt }
+let _updatePromise = null;
+
+// 比较版本号（语义化 a > b 返回 1，相等 0，小于 -1）
+function compareVersion(a, b) {
+  const pa = String(a || "0").replace(/^v/i, "").split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || "0").replace(/^v/i, "").split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
+// 从远程源拉取最新版本信息（多源降级）
+async function fetchLatestVersion() {
+  const now = Date.now();
+  if (_updateCache && now - _updateCache.checkedAt < UPDATE_CACHE_TTL_MS) return _updateCache;
+  if (_updatePromise) return _updatePromise;
+
+  _updatePromise = (async () => {
+    let result = null;
+    for (const url of UPDATE_SOURCES) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), UPDATE_TIMEOUT_MS);
+        try {
+          const res = await fetch(url + (url.includes("?") ? "&" : "?") + "t=" + Date.now(), {
+            headers: { "User-Agent": "dsh-shenghao-v4pro", "Accept": "application/json" },
+            signal: ctrl.signal,
+          });
+          if (res.ok) {
+            const data = await res.json();
+            // GitHub Releases 结构 vs 自定义 version.json 结构，统一提取
+            const latest = String(data && (data.tag_name || data.version || data.latest || "")).replace(/^v/i, "").trim();
+            if (latest) {
+              result = {
+                latest,
+                url: data && (data.html_url || data.url || data.download || "") || "",
+                notes: String(data && (data.body || data.notes || data.changelog || "") || "").slice(0, 2000),
+                source: url.includes("github") ? "github" : "shenhaox",
+                checkedAt: now,
+              };
+              break;
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (e) {
+        // 单源失败 → 试下一个
+      }
+    }
+    if (result) _updateCache = result;
+    return result;
+  })().finally(() => { _updatePromise = null; });
+
+  return _updatePromise;
+}
+
+// 检查更新：返回 { current, latest, updateAvailable, notes, url }
+async function checkUpdatePayload() {
+  const info = await fetchLatestVersion();
+  if (!info) {
+    return { ok: true, current: SHENGHAO_VERSION, latest: null, updateAvailable: false, checked: true, error: "无法获取最新版本（网络不可达或源不可用）" };
+  }
+  const cmp = compareVersion(info.latest, SHENGHAO_VERSION);
+  return {
+    ok: true,
+    current: SHENGHAO_VERSION,
+    latest: info.latest,
+    updateAvailable: cmp > 0,
+    behind: cmp > 0,
+    url: info.url,
+    notes: info.notes,
+    source: info.source,
+    checked: true,
+    checkedAt: new Date(info.checkedAt).toISOString(),
+  };
+}
+
+const shenghaoCheckUpdateTool = {
+  name: "shenghao_check_update",
+  description:
+    "检查插件更新：从 GitHub Releases / shenhaox.com 拉取最新版本，与当前版本比较，返回是否需要更新 + 更新说明 + 下载地址。返回 current/latest/updateAvailable/notes/url。",
+  parameters: { type: "object", properties: {}, additionalProperties: false },
+  output: objectOutput,
+  execute: () => checkUpdatePayload(),
+};
+
+// 前端更新检查路由：/shenghao/update-check
+function registerUpdateRoute(ctx) {
+  let webServer = null;
+  try { webServer = ctx && typeof ctx.get === "function" ? ctx.get("webServer") : null; } catch { webServer = null; }
+  if (!webServer || typeof webServer.register !== "function") {
+    // webServer 晚于插件就绪：软等后重试
+    if (ctx && typeof ctx.inject === "function") {
+      try { ctx.inject(["webServer"], () => registerUpdateRoute(ctx)); } catch {}
+    }
+    return;
+  }
+  try {
+    ctx.effect(() => webServer.register({
+      kind: "exact",
+      path: "/shenghao/update-check",
+      handler: async (req, res) => {
+        try {
+          const payload = await checkUpdatePayload();
+          res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+          res.end(JSON.stringify(payload));
+        } catch (e) {
+          res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: String((e && e.message) || e) }));
+        }
+      },
+    }), "shenghao-v4pro: update-check route");
+  } catch (e) { /* 路由注册失败不阻断 */ }
+}
+
+function registerShenghaoGroupJ(ctx) {
+  if (!ctx || !ctx.tools || typeof ctx.tools.register !== "function") return;
+  try { ctx.tools.register(shenghaoCheckUpdateTool); } catch (e) {}
+  registerUpdateRoute(ctx);
 }
 
 // DSH 插件默认导出：提供 apply 供宿主调用

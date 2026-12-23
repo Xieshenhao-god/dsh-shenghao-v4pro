@@ -486,6 +486,7 @@ window.__ModuleLoader__.load({
         shortcuts: true,
         contextMenu: true,
         notify: true,
+        autoUpdate: true,
         sidebarCollapsed: false,
         layout: "comfortable",
         statusbar: { version: true, markers: true, tools: true, theme: true }
@@ -718,6 +719,9 @@ window.__ModuleLoader__.load({
         ".sh-menu-item:hover{background:rgba(var(--sh-accent-rgb),0.13);color:var(--sh-accent);}",
         ".sh-menu-item .sh-menu-right{margin-left:auto;font-size:10.5px;color:var(--sh-muted);font-family:var(--sh-mono);}",
         ".sh-menu-sep{height:1px;background:var(--sh-border);margin:4px 6px;}",
+        ".sh-radial{position:fixed;z-index:2147483003;pointer-events:none;transition:opacity .08s ease;opacity:0;}",
+        ".sh-radial.sh-radial-on{opacity:1;}",
+        ".sh-radial-svg{filter:drop-shadow(0 10px 30px rgba(0,0,0,0.28));}",
         /* ---- Toasts ---- */
         ".sh-toast-wrap{position:fixed;right:16px;bottom:42px;z-index:2147483005;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none;}",
         ".sh-toast{pointer-events:auto;display:flex;align-items:center;gap:9px;max-width:340px;padding:10px 13px;border-radius:11px;font-size:12.5px;line-height:1.45;box-shadow:var(--sh-shadow-md);border:1px solid var(--sh-border-strong);border-left-width:3px;border-left-color:var(--sh-accent);background:var(--sh-glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--sh-fg);cursor:pointer;animation:shToastIn .2s cubic-bezier(.2,.8,.2,1);}",
@@ -3703,15 +3707,189 @@ window.__ModuleLoader__.load({
       }
       return false;
     }
+
+    // ==================== 径向轮盘菜单（长按右键弹出，拖方向选中，松开触发）====================
+    var shRadialState = {
+      el: null,          // 轮盘 DOM
+      cx: 0, cy: 0,      // 轮盘中心（屏幕坐标）
+      items: [],         // 当前扇区 [{icon,label,fn}]
+      over: -1,          // 高亮扇区
+      active: false,     // 是否显示中
+      pressTimer: null,  // 长按计时器
+      pressed: false,    // 右键是否按下
+      longFired: false,  // 是否已触发长按
+      px: 0, py: 0       // 按下坐标
+    };
+    var SH_RADIAL_R_OUTER = 132;   // 轮盘外半径
+    var SH_RADIAL_R_INNER = 42;    // 中心死区半径（松开=取消）
+    var SH_RADIAL_LONG_PRESS = 350; // 长按阈值 ms
+
+    function shRadialItems() {
+      var s = shLoadSettings();
+      return [
+        { icon: "shield", label: "界面中心", fn: function () { shOpenWorkspace("home"); } },
+        { icon: "command", label: "命令面板", fn: function () { shOpenWorkspace("home"); var i = document.getElementById("shenghao-cmd-input"); if (i) setTimeout(function () { i.focus(); }, 60); } },
+        { icon: s.dark ? "sun" : "moon", label: s.dark ? "浅色" : "深色", fn: function () { shToggleDark(); } },
+        { icon: "code", label: "代码块", fn: shCopySelectionAsCode },
+        { icon: "share", label: "分享配置", fn: shShareConfig },
+        { icon: "mouse", label: "系统菜单", fn: function () { shSkipNextContextMenu = true; shNotify("下一次右键将使用系统菜单", null, 2000); } }
+      ];
+    }
+
+    function shRadialClose() {
+      var st = shRadialState;
+      if (st.el) { try { st.el.remove(); } catch (e) {} st.el = null; }
+      if (st.pressTimer) { clearTimeout(st.pressTimer); st.pressTimer = null; }
+      st.active = false; st.over = -1; st.pressed = false; st.longFired = false;
+    }
+
+    // 画扇区（用 SVG path 的 arc 绘制圆环扇区）
+    function shRadialSectorPath(cx, cy, r0, r1, a0, a1) {
+      var rad0 = (a0 - 90) * Math.PI / 180;
+      var rad1 = (a1 - 90) * Math.PI / 180;
+      var x0 = cx + r1 * Math.cos(rad0), y0 = cy + r1 * Math.sin(rad0);
+      var x1 = cx + r1 * Math.cos(rad1), y1 = cy + r1 * Math.sin(rad1);
+      var x2 = cx + r0 * Math.cos(rad1), y2 = cy + r0 * Math.sin(rad1);
+      var x3 = cx + r0 * Math.cos(rad0), y3 = cy + r0 * Math.sin(rad0);
+      var large = (a1 - a0) > 180 ? 1 : 0;
+      return "M" + x0 + " " + y0 +
+        " A" + r1 + " " + r1 + " 0 " + large + " 1 " + x1 + " " + y1 +
+        " L" + x2 + " " + y2 +
+        " A" + r0 + " " + r0 + " 0 " + large + " 0 " + x3 + " " + y3 + " Z";
+    }
+
+    function shRadialRender(over) {
+      var st = shRadialState;
+      var n = st.items.length;
+      if (!n || !st.el) return;
+      var svg = st.el.querySelector("svg");
+      var inner = svg.querySelector("g");
+      inner.innerHTML = "";
+      var cx = SH_RADIAL_R_OUTER + 14, cy = SH_RADIAL_R_OUTER + 14;
+      var svgNS = "http://www.w3.org/2000/svg";
+      function el(tag, attrs) {
+        var e = document.createElementNS(svgNS, tag);
+        for (var k in attrs) e.setAttribute(k, attrs[k]);
+        inner.appendChild(e);
+        return e;
+      }
+      var step = 360 / n;
+      for (var i = 0; i < n; i++) {
+        var a0 = i * step, a1 = (i + 1) * step;
+        var hl = (i === over);
+        var d = shRadialSectorPath(cx, cy, SH_RADIAL_R_INNER, SH_RADIAL_R_OUTER, a0, a1);
+        el("path", { d: d, fill: hl ? "rgba(16,185,129,0.20)" : "rgba(148,163,184,0.10)", stroke: hl ? "rgba(16,185,129,0.55)" : "rgba(148,163,184,0.22)", "stroke-width": 1 });
+        var am = (a0 + a1) / 2 - 90;
+        var tr = (SH_RADIAL_R_INNER + SH_RADIAL_R_OUTER) / 2;
+        var tx = cx + tr * Math.cos(am * Math.PI / 180);
+        var ty = cy + tr * Math.sin(am * Math.PI / 180);
+        el("text", { x: tx, y: ty - 3, "text-anchor": "middle", "font-size": 13, "font-weight": 700, fill: hl ? "#10b981" : "var(--sh-fg)", "font-family": "var(--sh-font)" }).textContent = st.items[i].label;
+        el("text", { x: tx, y: ty + 13, "text-anchor": "middle", "font-size": 9.5, fill: hl ? "rgba(16,185,129,0.9)" : "var(--sh-muted)", "font-family": "var(--sh-font)" }).textContent = st.items[i].icon;
+      }
+      // 中心
+      el("circle", { cx: cx, cy: cy, r: SH_RADIAL_R_INNER, fill: "var(--sh-glass)", stroke: "var(--sh-border-strong)", "stroke-width": 1 });
+      el("text", { x: cx, y: cy + 3, "text-anchor": "middle", "font-size": 10, fill: "var(--sh-muted)", "font-family": "var(--sh-font)" }).textContent = "取消";
+    }
+
+    function shRadialShow(x, y) {
+      shRadialClose();
+      shEnsureBaseCss();
+      var st = shRadialState;
+      st.items = shRadialItems();
+      st.cx = x; st.cy = y; st.over = -1; st.active = true;
+      var d = 2 * (SH_RADIAL_R_OUTER + 14);
+      var wrap = document.createElement("div");
+      wrap.className = "sh-radial sh-radial-on";
+      wrap.style.left = (x - d / 2) + "px";
+      wrap.style.top = (y - d / 2) + "px";
+      wrap.style.width = d + "px";
+      wrap.style.height = d + "px";
+      wrap.innerHTML = '<svg class="sh-radial-svg" width="' + d + '" height="' + d + '" viewBox="0 0 ' + d + ' ' + d + '"><g></g></svg>';
+      document.body.appendChild(wrap);
+      st.el = wrap;
+      shRadialRender(-1);
+    }
+
+    function shRadialHit(x, y) {
+      var st = shRadialState;
+      var dx = x - st.cx, dy = y - st.cy;
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < SH_RADIAL_R_INNER) return -1;
+      var ang = Math.atan2(dy, dx) * 180 / Math.PI;
+      ang = (ang + 90 + 360) % 360;
+      var n = st.items.length;
+      var idx = Math.floor(ang / (360 / n));
+      if (idx >= n) idx = n - 1;
+      return idx;
+    }
+
+    function shRadialCommit(x, y) {
+      var st = shRadialState;
+      var idx = st.over;
+      shRadialClose();
+      if (idx < 0 || idx >= st.items.length) return;
+      var it = st.items[idx];
+      if (it && it.fn) setTimeout(function () { it.fn(); }, 0);
+    }
+
     function shBindContextMenu() {
+      // 长按右键 → 径向轮盘；短按右键 → 保持系统菜单（由 contextmenu 默认行为决定）
       document.addEventListener("contextmenu", function (e) {
         var s = shLoadSettings();
         if (s.contextMenu === false) return;
         if (e.shiftKey) return;
         if (shIsEditableTarget(e.target)) return;
         if (shSkipNextContextMenu) { shSkipNextContextMenu = false; return; }
+        // 阻止系统菜单，改用长按轮盘
         e.preventDefault();
-        shShowMenu(e.clientX, e.clientY);
+        shRadialState.px = e.clientX;
+        shRadialState.py = e.clientY;
+        shRadialState.pressed = true;
+        shRadialState.longFired = false;
+        if (shRadialState.pressTimer) clearTimeout(shRadialState.pressTimer);
+        shRadialState.pressTimer = setTimeout(function () {
+          if (!shRadialState.pressed) return;
+          shRadialState.longFired = true;
+          shRadialShow(shRadialState.px, shRadialState.py);
+        }, SH_RADIAL_LONG_PRESS);
+      }, true);
+
+      // 鼠标移动 → 更新高亮扇区
+      document.addEventListener("mousemove", function (e) {
+        if (!shRadialState.active) return;
+        var idx = shRadialHit(e.clientX, e.clientY);
+        if (idx !== shRadialState.over) {
+          shRadialState.over = idx;
+          shRadialRender(idx >= 0 ? idx : -1);
+        }
+      }, true);
+
+      // 右键松开 → 结算（长按=轮盘选中；短按=回退普通菜单）
+      document.addEventListener("mouseup", function (e) {
+        if (e.button !== 2) return;
+        var st = shRadialState;
+        if (st.active) {
+          shRadialCommit(e.clientX, e.clientY);
+        } else {
+          // 未长按即松开：清理计时，回退到原普通菜单
+          if (st.pressTimer) { clearTimeout(st.pressTimer); st.pressTimer = null; }
+          st.pressed = false;
+          if (!st.longFired) {
+            var s2 = shLoadSettings();
+            if (s2.contextMenu !== false && !shIsEditableTarget(e.target)) {
+              shShowMenu(e.clientX, e.clientY);
+            }
+          }
+        }
+      }, true);
+
+      // 左键/滚轮/Esc → 关闭轮盘
+      document.addEventListener("mousedown", function (e) {
+        if (e.button === 2) return;
+        if (shRadialState.active) shRadialClose();
+      }, true);
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && shRadialState.active) shRadialClose();
       }, true);
     }
 
@@ -3726,6 +3904,25 @@ window.__ModuleLoader__.load({
       shWatchArmorStatus();
       shWatchCatalogUpdates();
       shApplySidebar();
+      shCheckUpdateOnStartup();
+    }
+
+    // ---- 启动时自动检查插件更新（延迟 3s，避免阻塞启动；有新版弹通知）----
+    function shCheckUpdateOnStartup() {
+      if (shCheckUpdateOnStartup._done) return;
+      shCheckUpdateOnStartup._done = true;
+      var s = shLoadSettings();
+      if (s.autoUpdate === false) return; // 设置里可关
+      setTimeout(function () {
+        fetchJson("/shenghao/update-check?t=" + Date.now(), { headers: { "Accept": "application/json" } })
+          .then(function (d) {
+            if (d && d.updateAvailable && d.latest) {
+              shNotify("生蚝工作台有新版本 v" + d.latest + "（当前 v" + d.current + "），可打开工作台检查更新", "warn", 8000);
+              shLog("检查更新", d.current + " → " + d.latest);
+            }
+          })
+          .catch(function () { /* 静默失败，不打扰 */ });
+      }, 3000);
     }
 
     // =====================================================================
