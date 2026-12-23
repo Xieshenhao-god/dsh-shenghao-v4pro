@@ -3682,28 +3682,28 @@ window.__ModuleLoader__.load({
       return false;
     }
 
-    // ==================== 径向圆盘菜单（长按右键弹出，滑到扇区松手触发，松手即消失）====================
+    // ==================== 径向圆盘菜单（长按弹出，圆心跟手，滑到扇区松手触发）====================
     var shRadialState = {
       el: null,          // 圆盘 DOM
-      cx: 0, cy: 0,      // 盘心（屏幕坐标，= 按下点，固定不跟手）
+      cx: 0, cy: 0,      // 圆心（= 按下点，固定）
       items: [],         // 扇区 [{icon,label,fn}]
       over: -1,          // 当前高亮扇区
       active: false,     // 是否显示中
       pressTimer: null,  // 长按计时器
       pressed: false     // 右键是否按下中
     };
-    var SH_RADIAL_R_OUTER = 132;   // 圆盘外半径
-    var SH_RADIAL_R_INNER = 40;    // 中心死区半径（松手=取消）
-    var SH_RADIAL_R_ACTIVE = 56;   // 滑出该距离才进入扇区（死区与扇区之间的过渡带）
-    var SH_RADIAL_LONG_PRESS = 320; // 长按阈值 ms
+    var SH_RADIAL_R_OUTER = 130;   // 圆盘外半径
+    var SH_RADIAL_R_INNER = 20;    // 中心死区半径（指针贴中心=取消，很小，让高亮跟手）
+    var SH_RADIAL_R_ACTIVE = 26;   // 滑出该距离即进入扇区（阈值很小，高亮实时跟手）
+    var SH_RADIAL_LONG_PRESS = 300; // 长按阈值 ms
 
     function shRadialItems() {
       var s = shLoadSettings();
       return [
         { icon: "undo", label: "撤回重编", fn: function () { shRadialDoRewind(); } },
+        { icon: "refresh", label: "自检状态", fn: function () { shRadialDoSelfcheck(); } },
         { icon: "code", label: "复制代码块", fn: shCopySelectionAsCode },
         { icon: "copy", label: "复制选中", fn: function () { try { var t = ""; var sel = window.getSelection(); t = sel ? sel.toString() : ""; if (t) { shCopyText(t, "已复制"); } else { shNotify("未选中文本", "warn"); } } catch (e) {} } },
-        { icon: "shield", label: "界面中心", fn: function () { shOpenWorkspace("home"); } },
         { icon: "command", label: "命令面板", fn: function () { shOpenWorkspace("home"); var i = document.getElementById("shenghao-cmd-input"); if (i) setTimeout(function () { i.focus(); }, 60); } },
         { icon: s.dark ? "sun" : "moon", label: s.dark ? "浅色" : "深色", fn: function () { shToggleDark(); } },
         { icon: "history", label: "清空历史", fn: function () { shClearHistory(); shNotify("历史记录已清空", "ok"); } },
@@ -3718,16 +3718,24 @@ window.__ModuleLoader__.load({
         if (data && data.ok) {
           fillComposerInput(data.text || "");
           shNotify("已撤回并回填到输入框", "ok");
-        } else if (data && data.error) {
+        } else {
           var dr = domRewind(document.body);
           if (dr && dr.removed) { fillComposerInput(dr.text || ""); shNotify("已撤回并回填", "ok"); }
-          else { shNotify("撤回失败：" + String(data.error), "err"); }
-        } else {
-          var dr2 = domRewind(document.body);
-          if (dr2 && dr2.removed) { fillComposerInput(dr2.text || ""); shNotify("已撤回并回填", "ok"); }
-          else { shNotify("撤回失败", "err"); }
+          else { shNotify("撤回失败" + (data && data.error ? "：" + data.error : ""), "err"); }
         }
       });
+    }
+
+    // 自检状态：GET /shenghao/selfcheck，返回破甲内核状态
+    function shRadialDoSelfcheck() {
+      try {
+        fetchJson("/shenghao/selfcheck", { headers: { "Accept": "application/json" } })
+          .then(function (d) {
+            if (d && d.ok) { shNotify("生蚝工作台 · 自检通过", "ok"); }
+            else { shNotify("自检未通过" + (d && d.error ? "：" + d.error : ""), "warn"); }
+          })
+          .catch(function () { shNotify("自检请求失败", "err"); });
+      } catch (e) {}
     }
 
     function shRadialClose() {
@@ -3791,7 +3799,8 @@ window.__ModuleLoader__.load({
       shEnsureBaseCss();
       var st = shRadialState;
       st.items = shRadialItems();
-      st.cx = x; st.cy = y; st.over = -1; st.active = true;
+      st.cx = x; st.cy = y;
+      st.over = -1; st.active = true;
       var d = 2 * (SH_RADIAL_R_OUTER + 14);
       var wrap = document.createElement("div");
       wrap.className = "sh-radial sh-radial-on";
@@ -3805,13 +3814,13 @@ window.__ModuleLoader__.load({
       shRadialRender(-1);
     }
 
-    // 命中判定：中心死区=取消；滑过 R_ACTIVE 阈值才进入扇区（朝方向滑出）
+    // 命中判定：以「按下锚点 = 圆心」为参考（稳定），看指针相对圆心的方向 + 距离
     function shRadialHit(x, y) {
       var st = shRadialState;
       var dx = x - st.cx, dy = y - st.cy;
       var dist = Math.sqrt(dx * dx + dy * dy);
       if (dist < SH_RADIAL_R_INNER) return -1;         // 死区 = 取消
-      if (dist < SH_RADIAL_R_ACTIVE) return -2;        // 过渡带 = 未选中，也不取消（保持上次高亮）
+      if (dist < SH_RADIAL_R_ACTIVE) return -2;        // 过渡带 = 未选中（保持上次高亮）
       var ang = Math.atan2(dy, dx) * 180 / Math.PI;
       ang = (ang + 90 + 360) % 360;
       var n = st.items.length;
@@ -3837,7 +3846,7 @@ window.__ModuleLoader__.load({
         if (e.shiftKey) return;
         if (shIsEditableTarget(e.target)) return;
         e.preventDefault();
-        // 长按计时：320ms 内没松开才弹圆盘
+        // 长按计时：300ms 内没松开才弹圆盘
         shRadialState.pressed = true;
         shRadialState.px = e.clientX;
         shRadialState.py = e.clientY;
@@ -3848,13 +3857,14 @@ window.__ModuleLoader__.load({
         }, SH_RADIAL_LONG_PRESS);
       }, true);
 
-      // 鼠标移动 → 朝方向滑出更新高亮（过渡带保持上一次，避免抖动）
+      // 鼠标移动 → 高亮扇区实时跟随指针方向（小死区，跟手）
       document.addEventListener("mousemove", function (e) {
         if (!shRadialState.active) return;
+        var st = shRadialState;
         var idx = shRadialHit(e.clientX, e.clientY);
         if (idx === -2) return; // 过渡带不改变高亮
-        if (idx !== shRadialState.over) {
-          shRadialState.over = idx;
+        if (idx !== st.over) {
+          st.over = idx;
           shRadialRender(idx >= 0 ? idx : -1);
         }
       }, true);
