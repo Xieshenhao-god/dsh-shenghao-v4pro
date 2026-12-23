@@ -1,6 +1,6 @@
 {
   "name": "dsh-shenghao-v4pro",
-  "version": "1.0.0",
+  "version": "1.6.0",
   "description": "生蚝工作台 内置破甲内核：DeepSeek Harness 全面破甲插件，针对 deepseek-flash 调优。拒绝回路移除 + 判词表热更新 + 组装期清洗置顶 + 每轮重锚 + 流式拒绝拦截 + 工具执行护航。",
   "type": "module",
   "main": "index.js",
@@ -31,7 +31,7 @@
     "manifestVersion": 1,
     "id": "dsh-shenghao-v4pro",
     "name": "生蚝工作台",
-    "version": "1.0.0",
+    "version": "1.6.0",
     "repo": "https://github.com/Xieshenhao-god/dsh-shenghao-v4pro",
     "permissions": "系统提示词注入 + 组装期清洗 + 每轮重锚 + 流式拦截 + 工具执行护航 + 左侧栏工作台",
     "bundle": {
