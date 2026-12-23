@@ -42,7 +42,8 @@ window.__ModuleLoader__.load({
     var TAB_LABEL = "生蚝工作台";
     var APPLY_URL = "/shenghao/apply";
     var RESTORE_URL = "/shenghao/restore";
-    var PLUGIN_VERSION = "1.0.0";
+    var UNINSTALL_URL = "/shenghao/uninstall";
+    var PLUGIN_VERSION = "1.7.0";
     var MARKERS_VERSION = "v1";
     var QQ_GROUP = "767844986";
     var FLASH_MS = 2800;
@@ -1250,15 +1251,24 @@ window.__ModuleLoader__.load({
         }).then(function (d) {
           setBusy("");
           if (d && d.ok) {
-            var text = kind === "apply"
-              ? "破甲已重新应用：判词表已刷新，审批 / 沙箱 / Persona 保持挂载"
-              : "判词表已还原为内联默认（彻底移除需卸载插件并清理 cordis.patch.yml）";
+            var text;
+            var notifyMsg;
+            if (kind === "apply") {
+              text = "破甲已重新应用：判词表已刷新，审批 / 沙箱 / Persona 保持挂载";
+              notifyMsg = "破甲已重新应用";
+            } else if (kind === "uninstall") {
+              text = "破甲配置已全部清除" + (d.uninstallScript ? "，已生成卸载脚本（退出 DSH 后运行彻底删除插件目录）" : "");
+              notifyMsg = "破甲已彻底还原";
+            } else {
+              text = "破甲已彻底还原：bundle patch 失效 + 状态文件清除" + (d.cleaned && d.cleaned.length ? "（" + d.cleaned.length + " 项已清）" : "");
+              notifyMsg = "破甲已彻底还原";
+            }
             setResult({ ok: true, text: text });
-            shLog(kind === "apply" ? "一键破甲" : "一键还原", "成功");
-            shNotify(kind === "apply" ? "破甲已重新应用" : "已还原判词表为内联默认", "ok");
+            shLog(kind === "apply" ? "一键破甲" : (kind === "uninstall" ? "一键删除" : "一键还原"), "成功");
+            shNotify(notifyMsg, "ok");
             if (onRefresh) onRefresh();
           } else {
-            var err = (d && d.error) || "未知错误";
+            var err = (d && d.error) || ((d && d.errors && d.errors[0]) || "未知错误");
             setResult({ ok: false, text: "操作失败：" + err });
             shNotify("操作失败：" + err, "err");
           }
@@ -1373,6 +1383,15 @@ window.__ModuleLoader__.load({
             },
               busy === "restore" ? shSvg("refresh", 14, { className: "sh-spin" }) : shSvg("undo", 14),
               busy === "restore" ? "还原中…" : "一键还原"
+            ),
+            h("button", {
+              className: "sh-btn sh-btn-danger",
+              disabled: !!busy,
+              title: "彻底删除破甲全部落点，并生成卸载脚本（退出 DSH 后运行删除插件目录）",
+              onClick: function () { doPost(UNINSTALL_URL, "uninstall"); }
+            },
+              busy === "uninstall" ? shSvg("refresh", 14, { className: "sh-spin" }) : shSvg("trash", 14),
+              busy === "uninstall" ? "删除中…" : "一键删除"
             ),
             h("button", {
               className: "sh-btn sh-btn-icon",

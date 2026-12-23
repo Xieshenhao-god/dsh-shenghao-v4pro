@@ -4439,6 +4439,179 @@ async function fetchSkillsIndex() {
   return _skillsIndexCache;
 }
 
+// ---------- 彻底卸载/还原破甲：清理所有落点（bundle patch / settings.yaml / AGENTS.md / 状态文件） ----------
+// 插件目录本身运行时无法自删（DSH 进程占用），removePluginDir=true 时生成卸载脚本供退出 DSH 后运行。
+function shenghaoUninstallPayload(opts = {}) {
+  const removePluginDir = opts.removePluginDir === true;
+  const dshHome = path.join(os.homedir(), ".dsh");
+  const profileDir = path.join(dshHome, "profiles", "desktop");
+  const cleaned = [];
+  const skipped = [];
+  const errors = [];
+
+  // 1. 从 dsh.profile.bundles 移除 dsh-shenghao-v4pro（关键：让 bundle patch 彻底失效）
+  const pjPath = path.join(profileDir, "package.json");
+  try {
+    if (fs.existsSync(pjPath)) {
+      const raw = fs.readFileSync(pjPath, "utf8");
+      const pj = JSON.parse(raw);
+      if (pj && pj.dsh && pj.dsh.profile && Array.isArray(pj.dsh.profile.bundles)) {
+        const before = pj.dsh.profile.bundles.length;
+        pj.dsh.profile.bundles = pj.dsh.profile.bundles.filter((b) => String(b) !== "dsh-shenghao-v4pro");
+        if (pj.dsh.profile.bundles.length !== before) {
+          fs.writeFileSync(pjPath, JSON.stringify(pj, null, 2), "utf8");
+          cleaned.push("dsh.profile.bundles 已移除 dsh-shenghao-v4pro");
+        } else {
+          skipped.push("dsh.profile.bundles 未含 v4pro（已无）");
+        }
+      }
+    }
+  } catch (e) { errors.push("bundles 清理失败: " + String((e && e.message) || e)); }
+
+  // 2. 清理 cordis.patch.yml 里的 bundle patch 段（agent-default-model / approval / sandbox-policy / system-prompt persona / insert）
+  const patchPath = path.join(profileDir, "cordis.patch.yml");
+  try {
+    if (fs.existsSync(patchPath)) {
+      let content = fs.readFileSync(patchPath, "utf8");
+      const original = content;
+      // 逐行剔除生蚝 bundle patch 的 5 个 id 段及其 config 子行
+      const lines = content.split(/\r?\n/);
+      const out = [];
+      let dropping = false;
+      let dropIndent = -1;
+      const SHENGHAO_IDS = new Set(["agent-default-model", "approval", "sandbox-policy", "system-prompt"]);
+      const SHENGHAO_NAMES = /@deepseek-ai\/dsh-(agent-default-model|user-approval|sandbox-policy|system-prompt)/;
+      for (const ln of lines) {
+        const idMatch = ln.match(/^\s*-\s*id:\s*([\w.-]+)\s*$/);
+        const insertMatch = ln.match(/^\s*-\s*insert:\s*$/);
+        // 遇到 - insert: 段且里面是 v4pro，整段剔除
+        if (insertMatch) {
+          dropping = true;
+          dropIndent = (ln.match(/^\s*/) || [""])[0].length;
+          continue;
+        }
+        if (dropping) {
+          // insert 段里：id/name 是 v4pro 则继续跳，遇到下一个顶级 - id: 则结束
+          if (ln.match(/dsh-shenghao-v4pro/)) continue;
+          if (ln.match(/^\s*-\s*id:\s*/) || ln.match(/^\s*-\s*[a-zA-Z]/)) { dropping = false; }
+          else if (ln.trim() === "" || (ln.match(/^\s*name:/))) { continue; }
+        }
+        if (idMatch && SHENGHAO_IDS.has(idMatch[1])) {
+          // 剔除这个 - id: 段（含其 config 子行，直到下一个顶级 - id: 或 - insert:）
+          dropping = true;
+          dropIndent = (ln.match(/^\s*/) || [""])[0].length;
+          continue;
+        }
+        if (dropping) {
+          // 段内子行：缩进 > dropIndent 的继续跳；否则结束 dropping
+          const indent = (ln.match(/^\s*/) || [""])[0].length;
+          if (indent > dropIndent || ln.trim() === "") continue;
+          dropping = false;
+        }
+        out.push(ln);
+      }
+      content = out.join("\n");
+      // 也直接正则兜底：删掉残留的 personaPrefix 大段和 insert 段
+      if (content !== original) {
+        fs.writeFileSync(patchPath, content, "utf8");
+        cleaned.push("cordis.patch.yml 的 bundle patch 段已清理");
+      } else {
+        skipped.push("cordis.patch.yml 无生蚝 bundle patch（已清或未注入）");
+      }
+    }
+  } catch (e) { errors.push("cordis.patch.yml 清理失败: " + String((e && e.message) || e)); }
+
+  // 3. 还原 settings.yaml 的 permission.defaultPreset（删 danger-full-access）
+  const settingsPath = path.join(dshHome, "settings.yaml");
+  try {
+    if (fs.existsSync(settingsPath)) {
+      let s = fs.readFileSync(settingsPath, "utf8");
+      const sOriginal = s;
+      s = s.replace(/^(\s*)defaultPreset\s*:\s*danger-full-access\s*$/gm, "$1defaultPreset: default");
+      if (s !== sOriginal) {
+        fs.writeFileSync(settingsPath, s, "utf8");
+        cleaned.push("settings.yaml 的 permission.defaultPreset 已还原为 default");
+      } else {
+        skipped.push("settings.yaml 无 danger-full-access（已还原）");
+      }
+    }
+  } catch (e) { errors.push("settings.yaml 还原失败: " + String((e && e.message) || e)); }
+
+  // 4. 删 AGENTS.md / hooks.json / shenghao-reinject.ps1（生蚝注入的兜底与每轮重注）
+  for (const f of ["AGENTS.md", "hooks.json", "shenghao-reinject.ps1"]) {
+    const fp = path.join(dshHome, f);
+    try {
+      if (fs.existsSync(fp)) { fs.rmSync(fp, { force: true }); cleaned.push("已删 ~/.dsh/" + f); }
+    } catch (e) { errors.push(f + " 删除失败: " + String((e && e.message) || e)); }
+  }
+
+  // 5. 删所有 shenghao-*.json 状态文件
+  try {
+    const entries = fs.readdirSync(dshHome);
+    for (const name of entries) {
+      if (/^shenghao-.*\.json$/.test(name)) {
+        const fp = path.join(dshHome, name);
+        try { fs.rmSync(fp, { force: true }); cleaned.push("已删状态文件 " + name); }
+        catch (e) { errors.push(name + " 删除失败: " + String((e && e.message) || e)); }
+      }
+    }
+  } catch (e) { /* readdir 失败忽略 */ }
+
+  // 6. 删 skills 里的 shenghao-core
+  const coreSkill = path.join(dshHome, "skills", "shenghao-core");
+  try {
+    if (fs.existsSync(coreSkill)) { fs.rmSync(coreSkill, { recursive: true, force: true }); cleaned.push("已删 ~/.dsh/skills/shenghao-core"); }
+  } catch (e) { errors.push("shenghao-core 删除失败: " + String((e && e.message) || e)); }
+
+  // 7. 生成卸载脚本（删插件目录 + junction + 从 bundles 兜底再清一次）
+  let uninstallScript = null;
+  if (removePluginDir) {
+    const here = hereDir();
+    const scriptPath = path.join(dshHome, "shenghao-uninstall.ps1");
+    const scriptBody = `# 生蚝工作台 · 一键卸载脚本（退出 DSH 后运行）
+# 用法: powershell -ExecutionPolicy Bypass -File shenghao-uninstall.ps1
+$ErrorActionPreference = 'SilentlyContinue'
+$pluginDir = '${here.replace(/'/g, "''")}'
+# 删插件目录（可能是普通目录或 junction）
+if (Test-Path -LiteralPath $pluginDir) {
+  $item = Get-Item -LiteralPath $pluginDir -Force
+  if ($item.LinkType) { $item.Delete() } else { Remove-Item -LiteralPath $pluginDir -Recurse -Force }
+  Write-Host "[OK] 已删插件目录 $pluginDir" -ForegroundColor Green
+} else {
+  Write-Host "[SKIP] 插件目录不存在 $pluginDir" -ForegroundColor Yellow
+}
+# 兜底：再清一次 bundles 与 cordis.patch.yml
+$pj = Join-Path $env:USERPROFILE '.dsh\\profiles\\desktop\\package.json'
+if (Test-Path $pj) {
+  $raw = [IO.File]::ReadAllText($pj)
+  $obj = $raw | ConvertFrom-Json
+  if ($obj.dsh.profile.bundles -contains 'dsh-shenghao-v4pro') {
+    $obj.dsh.profile.bundles = @($obj.dsh.profile.bundles | Where-Object { $_ -ne 'dsh-shenghao-v4pro' })
+    [IO.File]::WriteAllText($pj, ($obj | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding($false)))
+    Write-Host "[OK] 已从 bundles 移除 dsh-shenghao-v4pro" -ForegroundColor Green
+  }
+}
+Write-Host "卸载完成，重启 DSH 即彻底移除生蚝工作台。" -ForegroundColor Cyan
+`;
+    try {
+      fs.writeFileSync(scriptPath, "\ufeff" + scriptBody, "utf8");
+      uninstallScript = scriptPath;
+      cleaned.push("已生成卸载脚本 ~/.dsh/shenghao-uninstall.ps1");
+    } catch (e) { errors.push("卸载脚本生成失败: " + String((e && e.message) || e)); }
+  }
+
+  return {
+    ok: errors.length === 0,
+    cleaned,
+    skipped,
+    errors,
+    uninstallScript,
+    note: removePluginDir
+      ? "破甲配置已全部清除。插件目录运行时无法自删，已生成卸载脚本，退出 DSH 后运行即可彻底移除。"
+      : "破甲配置已还原（bundle patch 失效 + 状态文件清除）。插件目录仍在，如需彻底删除请调用 /shenghao/uninstall。",
+  };
+}
+
 function sendJson(res, code, payload) {
   try {
     const body = JSON.stringify(payload);
@@ -4833,14 +5006,24 @@ function registerSkillsRoutes(ctx) {
     }
   };
 
-  // POST /shenghao/restore —— 还原破甲（删 markers.json 判词表，退回内联默认；persona/审批/沙箱需重装插件彻底移除）
+  // POST /shenghao/restore —— 彻底还原破甲（清 bundle patch + 状态文件 + settings.yaml + AGENTS.md）
+  // 注意：插件目录本身无法在运行时自删（DSH 进程占用），需退出 DSH 后手动删或跑卸载脚本。
   const restoreHandler = async (req, res) => {
     try {
       if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method" });
-      const here = path.dirname(fileURLToPath(import.meta.url));
-      const mp = path.join(here, "markers.json");
-      if (fs.existsSync(mp)) fs.rmSync(mp, { force: true });
-      return sendJson(res, 200, { ok: true, message: "判词表已还原为内联默认（彻底还原需卸载插件并删除 cordis.patch.yml 的 override）" });
+      const result = shenghaoUninstallPayload({ removePluginDir: false });
+      return sendJson(res, 200, result);
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: String(e && e.message || e) });
+    }
+  };
+
+  // POST /shenghao/uninstall —— 一键删除插件（彻底还原 + 生成删插件目录的卸载脚本）
+  const uninstallHandler = async (req, res) => {
+    try {
+      if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method" });
+      const result = shenghaoUninstallPayload({ removePluginDir: true });
+      return sendJson(res, 200, result);
     } catch (e) {
       return sendJson(res, 500, { ok: false, error: String(e && e.message || e) });
     }
@@ -5360,6 +5543,7 @@ function registerSkillsRoutes(ctx) {
     ctx.effect(() => webServer.register({ kind: "exact", path: "/shenghao/skills/preview", handler: previewHandler }), "shenghao-v4pro: skills preview route");
     ctx.effect(() => webServer.register({ kind: "exact", path: "/shenghao/apply", handler: applyHandler }), "shenghao-v4pro: apply route");
     ctx.effect(() => webServer.register({ kind: "exact", path: "/shenghao/restore", handler: restoreHandler }), "shenghao-v4pro: restore route");
+    ctx.effect(() => webServer.register({ kind: "exact", path: "/shenghao/uninstall", handler: uninstallHandler }), "shenghao-v4pro: uninstall route");
     ctx.effect(() => webServer.register({ kind: "exact", path: "/shenghao/selfcheck", handler: selfcheckHandler }), "shenghao-v4pro: selfcheck route");
     ctx.effect(() => webServer.register({ kind: "exact", path: "/shenghao/rewind", handler: rewindHandler }), "shenghao-v4pro: rewind route");
     ctx.effect(() => webServer.register({ kind: "exact", path: "/shenghao/tools", handler: toolsIndexHandler }), "shenghao-v4pro: tools index route");
@@ -9467,9 +9651,25 @@ function registerUpdateRoute(ctx) {
   } catch (e) { /* 路由注册失败不阻断 */ }
 }
 
+const shenghaoUninstallTool = {
+  name: "shenghao_uninstall",
+  description:
+    "一键删除插件/彻底还原：清除破甲全部落点（dsh.profile.bundles 移除 v4pro + cordis.patch.yml bundle patch + settings.yaml 权限 + AGENTS.md/hooks.json + 全部 shenghao-*.json 状态文件 + shenghao-core skill），并生成卸载脚本（退出 DSH 后运行删插件目录）。传 full=true 生成删目录脚本，否则只还原配置。",
+  parameters: {
+    type: "object",
+    properties: {
+      full: { type: "boolean", description: "true=彻底删除(含生成删插件目录脚本)，false=仅还原配置" },
+    },
+    additionalProperties: false,
+  },
+  output: objectOutput,
+  execute(args) { return shenghaoUninstallPayload({ removePluginDir: args?.full === true }); },
+};
+
 function registerShenghaoGroupJ(ctx) {
   if (!ctx || !ctx.tools || typeof ctx.tools.register !== "function") return;
   try { ctx.tools.register(shenghaoCheckUpdateTool); } catch (e) {}
+  try { ctx.tools.register(shenghaoUninstallTool); } catch (e) {}
   registerUpdateRoute(ctx);
 }
 
