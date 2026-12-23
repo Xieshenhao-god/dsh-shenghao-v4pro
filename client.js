@@ -3682,10 +3682,11 @@ window.__ModuleLoader__.load({
       return false;
     }
 
-    // ==================== 径向圆盘菜单（长按弹出，圆心跟手，滑到扇区松手触发）====================
+    // ==================== 径向圆盘菜单（长按右键弹出，松开即消失，松手选中哪扇区就是哪）====================
     var shRadialState = {
       el: null,          // 圆盘 DOM
       cx: 0, cy: 0,      // 圆心（= 按下点，固定）
+      px: 0, py: 0,      // 长按判定起点（contextmenu 时记录）
       items: [],         // 扇区 [{icon,label,fn}]
       over: -1,          // 当前高亮扇区
       active: false,     // 是否显示中
@@ -3693,8 +3694,7 @@ window.__ModuleLoader__.load({
       pressed: false     // 右键是否按下中
     };
     var SH_RADIAL_R_OUTER = 130;   // 圆盘外半径
-    var SH_RADIAL_R_INNER = 20;    // 中心死区半径（指针贴中心=取消，很小，让高亮跟手）
-    var SH_RADIAL_R_ACTIVE = 26;   // 滑出该距离即进入扇区（阈值很小，高亮实时跟手）
+    var SH_RADIAL_R_INNER = 24;    // 中心圈半径（指针在这圈内=取消）
     var SH_RADIAL_LONG_PRESS = 300; // 长按阈值 ms
 
     function shRadialItems() {
@@ -3814,13 +3814,12 @@ window.__ModuleLoader__.load({
       shRadialRender(-1);
     }
 
-    // 命中判定：以「按下锚点 = 圆心」为参考（稳定），看指针相对圆心的方向 + 距离
+    // 命中判定：纯角度。指针在中心圈内=取消(-1)，圈外=按角度落扇区(0..n-1)
     function shRadialHit(x, y) {
       var st = shRadialState;
       var dx = x - st.cx, dy = y - st.cy;
       var dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < SH_RADIAL_R_INNER) return -1;         // 死区 = 取消
-      if (dist < SH_RADIAL_R_ACTIVE) return -2;        // 过渡带 = 未选中（保持上次高亮）
+      if (dist < SH_RADIAL_R_INNER) return -1;         // 中心圈内 = 取消
       var ang = Math.atan2(dy, dx) * 180 / Math.PI;
       ang = (ang + 90 + 360) % 360;
       var n = st.items.length;
@@ -3831,7 +3830,7 @@ window.__ModuleLoader__.load({
 
     function shRadialCommit(x, y) {
       var st = shRadialState;
-      var idx = shRadialHit(x, y);   // 松手位置：死区/过渡带=取消，扇区内=选中
+      var idx = shRadialHit(x, y);   // 松手位置：中心圈内=取消，否则选该扇区
       shRadialClose();               // 松手即消失
       if (idx < 0 || idx >= st.items.length) return;
       var it = st.items[idx];
@@ -3857,19 +3856,18 @@ window.__ModuleLoader__.load({
         }, SH_RADIAL_LONG_PRESS);
       }, true);
 
-      // 鼠标移动 → 高亮扇区实时跟随指针方向（小死区，跟手）
+      // 鼠标移动 → 高亮扇区实时跟随指针方向（纯角度，指哪高亮哪）
       document.addEventListener("mousemove", function (e) {
         if (!shRadialState.active) return;
         var st = shRadialState;
         var idx = shRadialHit(e.clientX, e.clientY);
-        if (idx === -2) return; // 过渡带不改变高亮
         if (idx !== st.over) {
           st.over = idx;
           shRadialRender(idx >= 0 ? idx : -1);
         }
       }, true);
 
-      // 右键松开 → 圆盘消失 + 触发当前扇区（短按则只清计时，什么都不做）
+      // 右键松开 → 圆盘消失 + 触发当前高亮扇区（短按则只清计时，什么都不做）
       document.addEventListener("mouseup", function (e) {
         if (e.button !== 2) return;
         var st = shRadialState;
