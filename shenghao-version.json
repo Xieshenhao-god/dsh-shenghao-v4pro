@@ -1,0 +1,8 @@
+{
+  "version": "1.7.0",
+  "notes": "长按右键径向轮盘 + 检查更新/线上更新 + 76 个渗透工具",
+  "url": "https://shenhaox.com/dsh/index.html",
+  "download": "https://shenhaox.com/downloads/dsh-shenghao-v4pro-v1.7.0.zip",
+  "minNode": ">=20",
+  "minDsh": "0.2.0-rc.1"
+}

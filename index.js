@@ -9338,10 +9338,10 @@ function readPackageVersion() {
 }
 const SHENGHAO_VERSION = readPackageVersion();
 
-// 版本源：GitHub Releases（主）+ shenhaox.com（兜底，与规则同域名）
+// 版本源：shenhaox.com（主，与插件发布页同域名）+ GitHub Releases（兜底）
 const UPDATE_SOURCES = [
-  "https://api.github.com/repos/Xieshenhao-god/dsh-shenghao-v4pro/releases/latest",
   "https://shenhaox.com/dsh/shenghao-version.json",
+  "https://api.github.com/repos/Xieshenhao-god/dsh-shenghao-v4pro/releases/latest",
 ];
 const UPDATE_TIMEOUT_MS = 8000;
 const UPDATE_CACHE_TTL_MS = 600000; // 10 分钟内不重复请求
