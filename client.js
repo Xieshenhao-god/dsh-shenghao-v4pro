@@ -3686,15 +3686,16 @@ window.__ModuleLoader__.load({
     var shRadialState = {
       el: null,          // 圆盘 DOM
       cx: 0, cy: 0,      // 圆心（= 按下点，固定）
-      px: 0, py: 0,      // 长按判定起点（contextmenu 时记录）
+      px: 0, py: 0,      // 长按判定起点（mousedown 时记录）
+      downAt: 0,         // 右键按下时间戳
       items: [],         // 扇区 [{icon,label,fn}]
       over: -1,          // 当前高亮扇区
       active: false,     // 是否显示中
       pressTimer: null,  // 长按计时器
       pressed: false     // 右键是否按下中
     };
-    var SH_RADIAL_R_OUTER = 130;   // 圆盘外半径
-    var SH_RADIAL_R_INNER = 24;    // 中心圈半径（圈内=不选中任何扇区，松手无操作）
+    var SH_RADIAL_R_OUTER = 100;   // 圆盘外半径（缩小）
+    var SH_RADIAL_R_INNER = 22;    // 中心圈半径（圈内=不选中任何扇区，松手无操作）
     var SH_RADIAL_LONG_PRESS = 300; // 长按阈值 ms
 
     function shRadialItems() {
@@ -3783,15 +3784,16 @@ window.__ModuleLoader__.load({
         var a0 = i * step, a1 = (i + 1) * step;
         var hl = (i === over);
         var isCancel = (st.items[i].fn === null); // 取消扇区
+        // 不透明实心配色：普通态=表面色，高亮态=实心绿/红，文字配对比色
         var fill = isCancel
-          ? (hl ? "rgba(239,68,68,0.26)" : "rgba(239,68,68,0.10)")
-          : (hl ? "rgba(16,185,129,0.24)" : "rgba(148,163,184,0.10)");
+          ? (hl ? "#ef4444" : "var(--sh-surface-2)")
+          : (hl ? "#10b981" : "var(--sh-surface-2)");
         var stroke = isCancel
-          ? (hl ? "rgba(239,68,68,0.70)" : "rgba(239,68,68,0.28)")
-          : (hl ? "rgba(16,185,129,0.65)" : "rgba(148,163,184,0.22)");
+          ? (hl ? "#ef4444" : "var(--sh-border)")
+          : (hl ? "#10b981" : "var(--sh-border)");
         var txtFill = isCancel
-          ? (hl ? "#ef4444" : "rgba(239,68,68,0.75)")
-          : (hl ? "#10b981" : "var(--sh-fg)");
+          ? (hl ? "#ffffff" : "var(--sh-fg)")
+          : (hl ? "#ffffff" : "var(--sh-fg)");
         var d = shRadialSectorPath(cx, cy, SH_RADIAL_R_INNER, SH_RADIAL_R_OUTER, a0, a1);
         el("path", { d: d, fill: fill, stroke: stroke, "stroke-width": hl ? 1.6 : 1 }, "sh-radial-sector");
         var am = (a0 + a1) / 2 - 90;
@@ -3800,8 +3802,8 @@ window.__ModuleLoader__.load({
         var ty = cy + tr * Math.sin(am * Math.PI / 180);
         el("text", { x: tx, y: ty - 2, "text-anchor": "middle", "font-size": 12.5, "font-weight": 700, fill: txtFill, "font-family": "var(--sh-font)" }, "sh-radial-txt").textContent = st.items[i].label;
       }
-      // 中心圆 + 当前悬停项名（无悬停时空白）
-      el("circle", { cx: cx, cy: cy, r: SH_RADIAL_R_INNER, fill: "var(--sh-glass)", stroke: "var(--sh-border-strong)", "stroke-width": 1 });
+      // 中心圆（不透明）+ 当前悬停项名（无悬停时空白）
+      el("circle", { cx: cx, cy: cy, r: SH_RADIAL_R_INNER, fill: "var(--sh-surface)", stroke: "var(--sh-border-strong)", "stroke-width": 1 });
       var centerLabel = (over >= 0 && over < n) ? st.items[over].label : "";
       var centerColor = (over >= 0 && over < n && st.items[over].fn === null) ? "#ef4444" : ((over >= 0) ? "#10b981" : "var(--sh-muted)");
       el("text", { x: cx, y: cy + 4, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: centerColor, "font-family": "var(--sh-font)" }, "sh-radial-center-label").textContent = centerLabel;
@@ -3851,21 +3853,31 @@ window.__ModuleLoader__.load({
     }
 
     function shBindContextMenu() {
-      // 长按右键 → 弹圆盘；短按 = 不弹；滑到扇区松手 → 触发并消失
+      // 长按右键（按住 ≥ 300ms）→ 弹圆盘；短按 = 不弹；滑到扇区松手 → 触发并消失
       document.addEventListener("contextmenu", function (e) {
         var s = shLoadSettings();
         if (s.contextMenu === false) return;
         if (e.shiftKey) return;
         if (shIsEditableTarget(e.target)) return;
-        e.preventDefault();
-        // 长按计时：300ms 内没松开才弹圆盘
-        shRadialState.pressed = true;
-        shRadialState.px = e.clientX;
-        shRadialState.py = e.clientY;
-        if (shRadialState.pressTimer) clearTimeout(shRadialState.pressTimer);
-        shRadialState.pressTimer = setTimeout(function () {
-          if (!shRadialState.pressed) return;   // 已松开，不弹
-          shRadialShow(shRadialState.px, shRadialState.py);
+        e.preventDefault();  // 阻止系统右键菜单
+      }, true);
+
+      // 右键按下：记录时间 + 坐标，启动长按计时
+      document.addEventListener("mousedown", function (e) {
+        if (e.button !== 2) return;
+        var s = shLoadSettings();
+        if (s.contextMenu === false) return;
+        if (e.shiftKey) return;
+        if (shIsEditableTarget(e.target)) return;
+        var st = shRadialState;
+        st.pressed = true;
+        st.px = e.clientX;
+        st.py = e.clientY;
+        st.downAt = Date.now();
+        if (st.pressTimer) clearTimeout(st.pressTimer);
+        st.pressTimer = setTimeout(function () {
+          if (!st.pressed) return;   // 已松开，不弹
+          shRadialShow(st.px, st.py);
         }, SH_RADIAL_LONG_PRESS);
       }, true);
 
