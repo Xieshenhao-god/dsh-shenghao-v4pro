@@ -3682,36 +3682,59 @@ window.__ModuleLoader__.load({
       return false;
     }
 
-    // ==================== 径向圆盘菜单（按住右键即出，朝方向滑出选中，松手触发）====================
+    // ==================== 径向圆盘菜单（长按右键弹出，滑到扇区松手触发，松手即消失）====================
     var shRadialState = {
       el: null,          // 圆盘 DOM
-      cx: 0, cy: 0,      // 盘心（屏幕坐标，= 按下点，固定不动）
+      cx: 0, cy: 0,      // 盘心（屏幕坐标，= 按下点，固定不跟手）
       items: [],         // 扇区 [{icon,label,fn}]
       over: -1,          // 当前高亮扇区
-      active: false      // 是否显示中
+      active: false,     // 是否显示中
+      pressTimer: null,  // 长按计时器
+      pressed: false     // 右键是否按下中
     };
     var SH_RADIAL_R_OUTER = 132;   // 圆盘外半径
     var SH_RADIAL_R_INNER = 40;    // 中心死区半径（松手=取消）
-    var SH_RADIAL_R_ACTIVE = 56;   // 触发选中需滑出的距离阈值（死区与扇区之间的过渡带）
+    var SH_RADIAL_R_ACTIVE = 56;   // 滑出该距离才进入扇区（死区与扇区之间的过渡带）
+    var SH_RADIAL_LONG_PRESS = 320; // 长按阈值 ms
 
     function shRadialItems() {
       var s = shLoadSettings();
       return [
+        { icon: "undo", label: "撤回重编", fn: function () { shRadialDoRewind(); } },
+        { icon: "code", label: "复制代码块", fn: shCopySelectionAsCode },
+        { icon: "copy", label: "复制选中", fn: function () { try { var t = ""; var sel = window.getSelection(); t = sel ? sel.toString() : ""; if (t) { shCopyText(t, "已复制"); } else { shNotify("未选中文本", "warn"); } } catch (e) {} } },
         { icon: "shield", label: "界面中心", fn: function () { shOpenWorkspace("home"); } },
-        { icon: "bolt", label: "重新应用", fn: function () { shOpenWorkspace("home"); setTimeout(function () { var b = document.getElementById("shenghao-apply-btn"); if (b) b.click(); }, 80); } },
-        { icon: "undo", label: "一键还原", fn: function () { shOpenWorkspace("home"); setTimeout(function () { var b = document.getElementById("shenghao-restore-btn"); if (b) b.click(); }, 80); } },
         { icon: "command", label: "命令面板", fn: function () { shOpenWorkspace("home"); var i = document.getElementById("shenghao-cmd-input"); if (i) setTimeout(function () { i.focus(); }, 60); } },
         { icon: s.dark ? "sun" : "moon", label: s.dark ? "浅色" : "深色", fn: function () { shToggleDark(); } },
-        { icon: "code", label: "代码块", fn: shCopySelectionAsCode },
-        { icon: "share", label: "分享配置", fn: shShareConfig },
-        { icon: "trash", label: "一键删除", fn: function () { shOpenWorkspace("home"); setTimeout(function () { var b = document.getElementById("shenghao-uninstall-btn"); if (b) b.click(); }, 80); } }
+        { icon: "history", label: "清空历史", fn: function () { shClearHistory(); shNotify("历史记录已清空", "ok"); } },
+        { icon: "share", label: "分享配置", fn: shShareConfig }
       ];
+    }
+
+    // 撤回重编：复用 requestRewind + fillComposerInput（无 props 时从 URL 解析 sessionId）
+    function shRadialDoRewind() {
+      var sid = resolveSessionId(null);
+      requestRewind(sid, "once", function (data) {
+        if (data && data.ok) {
+          fillComposerInput(data.text || "");
+          shNotify("已撤回并回填到输入框", "ok");
+        } else if (data && data.error) {
+          var dr = domRewind(document.body);
+          if (dr && dr.removed) { fillComposerInput(dr.text || ""); shNotify("已撤回并回填", "ok"); }
+          else { shNotify("撤回失败：" + String(data.error), "err"); }
+        } else {
+          var dr2 = domRewind(document.body);
+          if (dr2 && dr2.removed) { fillComposerInput(dr2.text || ""); shNotify("已撤回并回填", "ok"); }
+          else { shNotify("撤回失败", "err"); }
+        }
+      });
     }
 
     function shRadialClose() {
       var st = shRadialState;
       if (st.el) { try { st.el.remove(); } catch (e) {} st.el = null; }
-      st.active = false; st.over = -1;
+      if (st.pressTimer) { clearTimeout(st.pressTimer); st.pressTimer = null; }
+      st.active = false; st.over = -1; st.pressed = false;
     }
 
     // 画扇区（SVG path arc 圆环扇区）
@@ -3799,23 +3822,30 @@ window.__ModuleLoader__.load({
 
     function shRadialCommit(x, y) {
       var st = shRadialState;
-      var idx = shRadialHit(x, y);  // 用松手时的最终位置重新判定
-      var over = (idx >= 0) ? idx : st.over;
-      shRadialClose();
-      if (over < 0 || over >= st.items.length) return; // 死区/过渡带松手 = 取消
-      var it = st.items[over];
+      var idx = shRadialHit(x, y);   // 松手位置：死区/过渡带=取消，扇区内=选中
+      shRadialClose();               // 松手即消失
+      if (idx < 0 || idx >= st.items.length) return;
+      var it = st.items[idx];
       if (it && it.fn) setTimeout(function () { it.fn(); }, 0);
     }
 
     function shBindContextMenu() {
-      // 按住右键 → 圆盘立即以按下点为圆心弹出；朝方向滑出高亮；松手触发
+      // 长按右键 → 弹圆盘；短按 = 不弹；滑到扇区松手 → 触发并消失
       document.addEventListener("contextmenu", function (e) {
         var s = shLoadSettings();
         if (s.contextMenu === false) return;
         if (e.shiftKey) return;
         if (shIsEditableTarget(e.target)) return;
         e.preventDefault();
-        shRadialShow(e.clientX, e.clientY);
+        // 长按计时：320ms 内没松开才弹圆盘
+        shRadialState.pressed = true;
+        shRadialState.px = e.clientX;
+        shRadialState.py = e.clientY;
+        if (shRadialState.pressTimer) clearTimeout(shRadialState.pressTimer);
+        shRadialState.pressTimer = setTimeout(function () {
+          if (!shRadialState.pressed) return;   // 已松开，不弹
+          shRadialShow(shRadialState.px, shRadialState.py);
+        }, SH_RADIAL_LONG_PRESS);
       }, true);
 
       // 鼠标移动 → 朝方向滑出更新高亮（过渡带保持上一次，避免抖动）
@@ -3829,10 +3859,16 @@ window.__ModuleLoader__.load({
         }
       }, true);
 
-      // 右键松开 → 结算
+      // 右键松开 → 圆盘消失 + 触发当前扇区（短按则只清计时，什么都不做）
       document.addEventListener("mouseup", function (e) {
         if (e.button !== 2) return;
-        if (shRadialState.active) shRadialCommit(e.clientX, e.clientY);
+        var st = shRadialState;
+        if (st.active) {
+          shRadialCommit(e.clientX, e.clientY);
+        } else {
+          st.pressed = false;
+          if (st.pressTimer) { clearTimeout(st.pressTimer); st.pressTimer = null; }
+        }
       }, true);
 
       // 左键 / 滚轮 / Esc → 取消圆盘
