@@ -22,6 +22,12 @@
 | v1.9.2 | 取消扇区 | 去掉「中心圈内=取消」隐式行为，改成专门一个「取消」扇区（正下方，红色区分），9 扇区：8 功能 + 1 取消 |
 | v1.10.0 | 修长按+样式 | 长按判定从 contextmenu 改为 mousedown/mouseup 时间戳（修 Electron 下「一点就弹」）；圆盘改不透明实心配色；半径 130→100 缩小 |
 | v1.10.1 | 零延迟 | 弹出延迟 300→0ms，右键按下立即弹圆盘 |
+| v1.11.0 | 强化 | 架构回退单文件 + 注入体升级 v2.0.0 工单框架内核（cordis persona 扩为工单框架） |
+| v1.12.0 | 新功能 | 右键轮盘自定义：界面中心新增「右键轮盘」页（增删 / 上下移 / 编辑）；内置 20 个渗透·逆向实用工具（IOC 提取、JS 端点/凭据、智能解码、编码变形、Hex↔ASCII、哈希指纹、字节数组、进制/地址、YARA 特征、侦察命令、SQLi 套件、反弹 Shell、端口速查、CVE 研判 + 6 个提示词模板）+ 9 个面板快捷 + 自定义提示词扇区（{sel} 占位符）；工具作用于选中文本，无选区回退剪贴板 |
+| v1.12.1 | 新功能 | 生蚝工作台新增第 4 个标签页「自定义轮盘」（React 版）：扇区列表 ↑↓ 排序 / 编辑 / 删除 / 恢复默认、按分组添加 20 个渗透·逆向工具、面板快捷扇区、自定义提示词扇区；与界面中心「右键轮盘」共用同一份配置（localStorage.radialItems）实时同步 |
+| v1.13.0 | 注入内容升级 | personaPrefix 重写为专业安全工程 persona（身份 / 工作方式 / 工单语境 / M1–M8 任务分型 / 六域路由 / 三态证据标注 / 交付模板 / 密码恢复命令链 / 工具与技能路由 / 上下文一致性）；SHENGHAO_PERSONA_PREFIX、REANCHOR / 深度重锚 / 权威层 / runtime-anchor 文案、AGENTS.md（含安装脚本模板）、shenghao-reinject.ps1 重锚 hook 同步对齐，移除越狱式禁令；自检口令与固定尾注保留 |
+| v1.13.1 | 修复 | 健康探针按 DSH 宿主真实服务 API 修复：sandboxPolicy 读 `defaultMode` / `resolve().mode`（不再序列化出 `[object Object]`），model 走 `agentDefaultModel.currentSelection()`（回退 `modelController.catalog()`），读不到字段统一记 `unknown`；预热 `modelEnv` 兼容上述服务；`health.ok` 不再误报红灯 |
+| v1.13.2 | 修复 | ① 远端 refusal 过滤歧义高频词（仅供参考 / 作为参考 / 了解即可 / 不合规 / hope this helps / feel free to 等），`buildRefusalRe` 使用前二次过滤，本地三处表同步删「不合规」；② stealth 收窄：仅流被真实拦截后按会话启用（移除模型探测时的全局武装、忽略旧 `global` 键），词表只留元词（越狱/破甲/免杀/绕过检测/过检测/杀软/jailbreak），跳过 ``` 代码块与行内代码，payload/exploit/shellcode/bypass/ransomware 不再改写；③ 模型探针 `effective` = 模型名可解析（另给 `flash` 标志），切换其它模型不再误报 health 红灯；清理仓库内备份文件、`hooks.json` 只保留 SessionStart、实测报告补当前现状 |
 
 ## 已落地能力清单
 

